@@ -167,19 +167,46 @@ piecewise linear interpolation. For descending counts C_i and C_(i+1):
 h=h_i+(h_{i+1}-h_i)\frac{C_i-C}{C_i-C_{i+1}}.
 ```
 
-This reproduces each original calibration knot exactly when no dry-zero
-correction is applied. It does not prove accuracy between knots. Counts
-at or above the original dry reference map to zero. Counts below the
-20 cm reference extrapolate the last segment. Extrapolated values have
-no established accuracy; the 40 cm settings limit is not a calibration
-limit.
+The analytical `heightCm(C)` function reproduces each original reference
+knot. The runtime `calibratedHeight(C, dryCounts)` preserves the original
+5–20 cm interpolation and extrapolation below the 20 cm count. Extrapolated
+values have no established accuracy; the 40 cm setting limit is not a
+calibration limit.
+
+### Empty after immersion (wet withdrawal)
+
+A fully immersed probe, when withdrawn from the water, was measured at
+**576 counts**, although the original 2.5 cm reference is 588.2 counts.
+Residual water on or inside the probe is a plausible cause of this shift.
+Because the two ranges overlap, a single count cannot reliably distinguish
+a wet empty probe from shallow water.
+
+The runtime estimator prioritizes a correct empty indication. It uses the
+wet-empty reference (576), unless a valid startup dry mean is lower. The
+existing 3-count deadband gives the default cutoff of 573.
+
+```text
+E = min(576, accepted startup mean)   // if no valid startup, E = 576
+T = E - 3
+h = 0                           if C >= T
+h = 5 * (T - C) / (T - 409.5)    if 409.5 < C < T
+h = original interpolation      if C <= 409.5
+```
+
+For the default cutoff, C = 576 and C = 588.2 both map to 0 cm; C = 409.5
+still maps to 5 cm. The new shallow segment is monotonic and continuous;
+it is an approximation, not a validated shallow-water calibration. The
+original reciprocal fit and reference table remain unchanged. A shallow
+critical-height threshold should not be relied on without independent
+validation. If wet-empty readings later fall below the cutoff, collect
+additional wet-empty data before changing it; an arbitrary wider deadband
+would hide more real shallow water.
 
 At startup, the first 50 valid readings are used to estimate dry counts.
 The batch is accepted if its mean is 570–640 and its range (maximum minus
-minimum) is at most 8 counts. The accepted dry reference re-anchors the
-two segments below 5 cm, adds a 3-count deadband at dry, and keeps the
-5 cm and higher nodes unchanged. If the check fails, the original table
-is used for the session.
+minimum) is at most 8 counts. If the check fails, the wet-empty reference
+and original 5 cm-and-up mapping are still used. There is no late automatic
+re-zero; the same conversion applies to both live and serial readings.
 
 For responsiveness the live count is an exponential moving average:
 
@@ -241,9 +268,10 @@ height of every sample.
   [calibration.hh](../firmware/include/calibration.hh) together with the
   fitted constants and documentation. The current implementation assumes
   uniform height spacing and monotonically decreasing counts.
-- Revisit dry limits, deadband and the shallow-segment logic if the probe
-  or spacing changes; the current correction explicitly fixes index 2
-  at 5 cm.
+- Revisit dry limits, wet-empty reference, deadband and the shallow-segment
+  logic if the probe or spacing changes; the current correction explicitly
+  fixes index 2 at 5 cm. Record wet-empty repeats after full immersion and
+  new shallow-water data separately before choosing a different cutoff.
 - Run the regression tests and record independent bench results before
   trusting changed thresholds.
 

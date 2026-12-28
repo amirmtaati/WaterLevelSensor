@@ -1,5 +1,6 @@
 #include <cassert>
 #include <cmath>
+#include <initializer_list>
 #include "calibration.hh"
 
 int main() {
@@ -21,12 +22,19 @@ int main() {
     assert(std::isnan(linearizedHeightCm(0)));
 
     const float dry = 588.2f;
-    assert(calibratedHeight(dry, 0) == 2.5f);
-    assert(calibratedHeight(dry, dry) == 0);
-    assert(calibratedHeight(dry - 3, dry) == 0);
-    assert(calibratedHeight(dry - 4, dry) > 0);
-    for (int i = 2; i <= lastPoint; ++i)
-        assert(calibratedHeight(levelCounts[i], dry) == heightCm(levelCounts[i]));
+    // Wet empty takes precedence over the ambiguous original 2.5 cm knot.
+    assert(heightCm(dry) == 2.5f);
+    const float dryEdge = wetEmptyCounts - dryDeadbandCounts;
+    for (float baseline : {0.0f, 570.0f, 576.0f, dry, 607.0f, 640.0f}) {
+        assert(calibratedHeight(576.0f, baseline) == 0.0f);
+        assert(calibratedHeight(dryEdge, baseline) == 0.0f);
+        assert(calibratedHeight(dry, baseline) == 0.0f);
+        for (int i = 2; i <= lastPoint; ++i)
+            assert(calibratedHeight(levelCounts[i], baseline) == heightCm(levelCounts[i]));
+    }
+    assert(calibratedHeight(dryEdge - 1, dry) > 0.0f);
+    assert(calibratedHeight(570.0f, 570.0f) == 0.0f);
+    assert(calibratedHeight(566.0f, 570.0f) > 0.0f);
 
     for (int baseline = 570; baseline <= 640; ++baseline)
         for (int n = 4000; n < 6500; ++n)

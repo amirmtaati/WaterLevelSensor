@@ -49,15 +49,17 @@ For connections see the [full wiring table](../../docs/hardware.md).
 | ZERO_FEEDBACK_MS | 1800 | ms, startup feedback duration |
 
 Calibration-specific constants live separately in calibration.hh: uniform
-2.5 cm spacing, descending count table, dry range 570–640, deadband
-3 counts, and gain/offset for the reciprocal least-squares fit.
+2.5 cm spacing, descending count table, dry range 570–640, wet-empty
+reference 576, deadband 3 counts, and gain/offset for the reciprocal
+least-squares fit. The runtime shallow segment uses a default empty cutoff
+of 573 counts and preserves the original 5 cm-and-up calibration.
 
 ### Shared data
 
 - `Measurement.state`: WarmingUp, Ready or Fault. Only Ready means a live
   height is available. `counts` is smoothed ELE0; `cm` is the mapped
-  height. `dryCounts` is the accepted startup mean (0 means use original
-  table). `zero` records the current startup/feedback phase.
+  height. `dryCounts` is the accepted startup mean (0 means use the measured
+  wet-empty reference). `zero` records the current startup/feedback phase.
 - `Settings.maxHeightCm`: positive reference height for percentage and low
   warning. `criticalHeightCm` must be within 1..maxHeightCm under defaults.
 - `OutputState.status`: the current derived operating status.

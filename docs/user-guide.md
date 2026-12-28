@@ -21,6 +21,13 @@ The firmware accepts a mean of 570–640 counts with a spread no greater than
 guarantee the tank is dry. Zero correction survives MPR121 recovery within
 the same ESP32 session, but is lost on power-off.
 
+After withdrawing the wet probe, the default cutoff of 573 counts maps the
+observed 576-count empty reading to 0 cm without requiring a restart. Allow
+the live filter and serial batch to settle. Residual wetting and genuine
+shallow water can overlap: the original 2.5 cm reading now also maps to zero.
+The range below 5 cm is approximate; use the [calibration guide](calibration.md)
+to validate it before relying on shallow alarms.
+
 ## OLED views
 
 ```text

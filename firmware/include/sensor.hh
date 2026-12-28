@@ -8,7 +8,7 @@ struct Measurement {
     ZeroState zero = ZeroState::Idle;
     float counts = 0;
     float cm = 0;
-    float dryCounts = 0; // Zero means use the original calibration
+    float dryCounts = 0; // Zero means use the measured wet-empty reference
 };
 
 void sensorInit(Measurement &reading);

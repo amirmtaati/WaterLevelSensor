@@ -115,10 +115,13 @@ int main(int argc, char **argv) {
         if (!wet) counts = 610; // Reject an unstable startup batch.
         run(1150);
         expectText("Zero skipped");
-        counts = 588;
+        counts = 570;
         run(2400);
-        expectHeight(heightCm(588));
-        // No late re-zero when the probe becomes dry.
+        // Even a stable value within the dry range cannot trigger late zero.
+        expectHeight(calibratedHeight(570, 0));
+        counts = 576;
+        run(2300);
+        expectHeight(0);
         std::cout << "Unsafe startup zero rejected\n";
         return 0;
     }
@@ -244,12 +247,24 @@ int main(int argc, char **argv) {
     assert(beeps > mutedDuringFault);
     tap(); expectText("CRIT MUTE");
 
-    counts = 588; run(2300);
+    // Reproduce full immersion followed by a wet, fully withdrawn probe.
+    counts = 576; run(2300);
     expectHeight(0);
+    expectText("  0%");
+    expectText("0.0cm");
+    expectText("EMPTY");
+    assert(pins[26] && !pins[25] && !pins[27] && !pins[19]);
+
+    // No restart or late zero required; refilling restores the original 5 cm knot.
+    counts = 410; run(2300);
+    expectHeight(5, 0.1f);
+    counts = 576; run(2300);
+    expectHeight(0);
+    expectText("EMPTY");
     const unsigned beforeFault = beeps;
 
     // A sensor reset can produce plausible counts but invalid configuration.
-    counts = 580; // A different shallow-water reading must not become the new zero.
+    counts = 570; // A different shallow-water reading must not become the new zero.
     registers[MPR121_ECR] = 0;
     run(1200);
     expectText("FAULT");
@@ -260,7 +275,7 @@ int main(int argc, char **argv) {
     const unsigned mutedFault = beeps;
     assert(pins[19] == LOW);
     run(3400);
-    expectHeight(calibratedHeight(580, 588));
+    expectHeight(calibratedHeight(570, 588));
     assert(registers[MPR121_ECR] == 0x81 && beeps == mutedFault);
 
     counts = 588;

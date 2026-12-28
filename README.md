@@ -104,9 +104,12 @@ Here `h` is height in cm and `C` is the filtered ELE0 count. This model is
 linear in `x = 1/C`. Its calibration-set RMSE is 0.545 cm and R² is 0.99286;
 these are fit statistics, not independently measured accuracy.
 
-The **running firmware uses piecewise linear interpolation** of the same nine
-reference pairs, with a shallow-water dry-zero correction. It retains the
-two-constant fit for analysis. Measurements above the 20 cm reference range
+The **running firmware uses piecewise linear interpolation** from 5 cm
+upwards and a separate empty-water correction below 5 cm. A fully withdrawn
+but wet probe was measured at 576 counts; the default empty cutoff is now
+573 counts (3-count margin). The original 2.5 cm count overlaps the empty
+range, so shallow levels cannot be reliably distinguished. The two-constant
+fit and original reference table are retained for analysis. Measurements above the 20 cm reference range
 are extrapolated and marked as estimates on the display. See the
 [calibration guide](docs/calibration.md) for the original measurements,
 derivations and reproducible MATLAB code.

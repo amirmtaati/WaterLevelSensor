@@ -21,16 +21,17 @@ float heightCm(float counts) {
 }
 
 float calibratedHeight(float counts, float dryCounts) {
-    if (dryCounts < minDryCounts || dryCounts > maxDryCounts || counts <= levelCounts[2])
-        return heightCm(counts);
+    if (counts <= levelCounts[2]) return heightCm(counts);
 
-    // Re-anchor the two shallow-water segments. Keep the 5 cm point fixed.
-    const float dryEdge = dryCounts - dryDeadbandCounts;
+    // A wet but empty probe can read lower than the original 2.5 cm point.
+    // Prefer empty detection; only use a lower, valid startup reference.
+    float empty = wetEmptyCounts;
+    if (dryCounts >= minDryCounts && dryCounts <= maxDryCounts && dryCounts < empty)
+        empty = dryCounts;
+
+    const float dryEdge = empty - dryDeadbandCounts;
     if (counts >= dryEdge) return 0.0f;
 
-    const float middle = interpolate(levelCounts[1], levelCounts[2], levelCounts[0],
-                                     levelCounts[2], dryCounts);
-    if (counts >= middle)
-        return interpolate(counts, dryEdge, middle, 0.0f, levelStepCm);
-    return interpolate(counts, middle, levelCounts[2], levelStepCm, 2 * levelStepCm);
+    // Rebuild only the shallow segment to the original 5 cm reference.
+    return interpolate(counts, dryEdge, levelCounts[2], 0.0f, 2 * levelStepCm);
 }
