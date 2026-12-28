@@ -1,94 +1,139 @@
 # Firmware development
 
-See the [project README](../README.md) for wiring, operation, calibration
-equations and the reference measurements.
+[Project overview](../README.md) · [Hardware](../docs/hardware.md) ·
+[Calibration](../docs/calibration.md) · [User guide](../docs/user-guide.md)
 
-## Modules
+This is a small function-based Arduino/C++ firmware for the ESP32. Modules
+own their hardware and local state. The application coordinator passes
+measurements and settings between them. No RTOS task architecture, dynamic
+application allocation or flash settings persistence is required.
 
-| File | Responsibility |
+## Build and upload
+
+Install [PlatformIO Core](https://docs.platformio.org/en/latest/core/index.html)
+or use the PlatformIO IDE extension and open this directory.
+
+The environment in [platformio.ini](platformio.ini) pins:
+
+| Item | Version / target |
 | --- | --- |
-| `src/main.cpp` | Coordinate updates and publish completed serial averages |
-| `src/sensor.cpp` | MPR121 configuration, sampling, smoothing, zeroing and recovery |
-| `src/calibration.cpp` | Piecewise linear conversion and reciprocal reference formula |
-| `src/button.cpp` | Debounced tap and hold events |
-| `src/outputs.cpp` | Level status, LED patterns and buzzer timing |
-| `src/ui.cpp` | View changes, height settings, OLED drawing and partial framebuffer transfer |
-| `include/config.hh` | GPIO assignments, MPR121 registers, timing and warning defaults |
-| `include/settings.hh` | Active maximum and critical height |
-| `include/calibration.hh` | Reference readings, spacing and dry-calibration parameters |
+| ESP32 platform | espressif32 6.10.0 |
+| Board | esp32dev |
+| Framework | Arduino |
+| Adafruit MPR121 | 1.2.1 |
+| Adafruit SSD1306 | 2.5.18 |
+| Adafruit GFX | 2.0.1 |
+| Adafruit BusIO | 1.17.4 |
+| Serial monitor | 115200 baud |
 
-Use the corresponding header when calling a module. Keep shared state limited
-to the measurement and settings passed through `main.cpp`. Implementation details stay
-private in each source file. Do not introduce blocking delays into the
-application loop. Library I/O and OLED transfers take a finite amount of time,
-so sampling and rendering intervals are targets rather than hard deadlines.
-
-The OLED checks for updates every 40 ms. Only changed page regions are sent
-after the initial full frame, reducing flicker and unnecessary SPI traffic.
-The sensor samples every 20 ms, using exponential smoothing for the live
-display and independent 50-sample means for serial. The sensor checks its
-register configuration before reporting each completed average. On failure
-or saturation it invalidates the displayed height, pauses serial readings
-and retries after two seconds. The temporary dry calibration is retained
-through sensor recovery. Startup zeroing is attempted only once after a
-valid initial sample batch. The maximum-height setting controls the percentage and low threshold.
-The critical height is independently configurable. Output state controls the
-non-blocking repeating alert and its acknowledgement. The first tap during
-an audible alarm is consumed by the output module before the UI handles it.
-
-## Build and tests
-
-The pinned PlatformIO platform and Adafruit dependencies are in
-`platformio.ini`. From this directory:
+From `firmware/`:
 
 ```sh
-pio run -t clean
 pio run
 pio run -t upload
 pio device monitor
 ```
 
-Run the hardware-independent regression tests from this directory using
-GCC or another C++11-compatible host compiler:
+If multiple devices are connected, use `pio device list` and specify
+`--upload-port PORT` / `--port PORT` as appropriate. Close other serial
+monitors before upload. For a clean build use `pio run -t clean` first.
+
+## Directory structure
+
+| Directory | Purpose |
+| --- | --- |
+| [include/](include/README.md) | Public module interfaces, constants and types |
+| [src/](src/README.md) | Production implementation |
+| [test/](test/README.md) | Host tests against lightweight hardware doubles |
+| [examples/](examples/README.md) | Isolated hardware diagnostics |
+
+## Architecture
+
+```mermaid
+flowchart TD
+    Button[Button GPIO] --> BT[buttonUpdate]
+    BT --> Main[main loop]
+    MPR[MPR121 / I2C] --> S[sensorUpdate]
+    CAL[calibration] --> S
+    S --> Main
+    Main -->|Complete average| Serial[Serial]
+    Main -->|Measurement and Settings| OUT[outputsUpdate]
+    OUT --> LEDs[LEDs and buzzer]
+    OUT -->|Acknowledgement and status| Main
+    Main --> UI[uiInput / uiUpdate]
+    UI --> OLED[SSD1306 software SPI]
+    UI -->|Confirmed settings| Main
+```
+
+`setup()` starts serial, outputs, button, OLED and the sensor. Each loop
+polls button events, handles a hold (which may commit settings), samples
+when due, updates alarms and indicators, passes an unconsumed tap to the
+UI, and updates the display. An alarm acknowledgement consumes the tap
+before the menu sees it. No application-level blocking delays are used in
+this loop; individual library I/O calls still take finite time.
+
+## Configuration
+
+Most settings are in [config.hh](include/config.hh). See the
+[header guide](include/README.md) for the types, units and full list.
+
+| Function | Target interval |
+| --- | ---: |
+| Sensor sample | 20 ms |
+| Completed serial batch | 50 valid samples (~1 s) |
+| Initial or recovery settling | 1,000 ms |
+| Sensor fault retry | 2,000 ms |
+| I2C transaction timeout | 25 ms |
+| OLED frame check | 40 ms |
+| Button debounce / hold | 50 ms / 2,000 ms |
+| Alarm repetition | 2,500 ms |
+
+Timing uses unsigned millisecond differences for rollover-safe comparisons.
+These are cooperative scheduling targets, not real-time deadlines.
+At 20 ms per sample, EMA coefficient 0.2 yields a deliberately responsive
+smoothed display, while independent serial means provide slower logging.
+
+The OLED redraws its RAM framebuffer and transfers only changed page
+regions following the initial full frame. Do not reinitialize or send a
+full frame every loop: unnecessary software SPI traffic can cause flicker
+and delay measurement updates.
+
+A sensor failure or saturation invalidates the displayed height and pauses
+serial. Recovery attempts restore the pinned sensor registers and retain
+the startup dry correction for the remainder of the ESP32 session.
+The OLED has no runtime retry path; display init failure is handled without
+preventing the measurement and alarm logic from running.
+
+## Testing changes
+
+Run from `firmware/`:
 
 ```sh
 sh test/run.sh
+pio run
 ```
 
-The tests cover all calibration knots, the reciprocal fit, dry zero and
-monotonicity, automatic zero and rejection of wet/unstable startup readings,
-maximum and critical-height adjustment and wrapping, unsaved draft isolation,
-percentage calculation, LED blinking, repeating alarms, mute and re-arm,
-boot with the button held, debouncing, alarm hysteresis,
-timer rollover, configuration loss, bus failure, sensor disconnection,
-OLED initialization failure, and partial window transfers reconstructed
-in simulated display memory. They exercise the production source files
-against lightweight hardware doubles. They cannot establish actual
-electrical stability or measurement accuracy.
+See [test coverage and bench checklist](test/README.md). The host test suite
+runs the real source with fake Arduino, Wire, MPR121 and OLED interfaces.
+It cannot validate electrical behavior, real SPI timing, waterproofing or
+independent measurement accuracy.
 
-## Bench checklist
+## Development conventions
 
-1. Confirm all GPIO assignments match the project wiring and power the
-   ESP32 from USB. Keep the dry rod in its normal mounting position.
-2. Wait for automatic zeroing and confirm a stable 0 cm and 0% display
-   with a zero serial reading. Tap to check ELE0 counts.
-3. Check 2.5, 5, 10, 15 and 20 cm against a ruler with the probe installed.
-   Repeat while draining and measure intervening levels.
-4. At 10 cm, confirm 50% with the default maximum. Hold the button, tap
-   five times to set 25 cm, then hold to advance to critical height. Keep
-   18 cm as the critical height and hold again to save. Confirm 40% and
-   the same measured height.
-5. Fill past 18 cm. Verify the red LED blinks and two beeps repeat.
-   Tap once and confirm CRIT MUTE, silent buzzer and continued red blinking.
-   Lower the level below 17.5 cm and verify the alarm clears. Fill again
-   to confirm the new alarm sounds. Edit CRIT HEIGHT and confirm the warning
-   follows the saved setting without changing the centimeter reading.
-6. Turn off power before disconnecting the MPR121. Restart with the module
-   disconnected and verify fault status. Power off, reconnect and restart.
-7. Verify stable OLED updates, including when LEDs and the buzzer operate.
-   Confirm the actual buzzer rating and driver circuit.
-8. For actual battery operation, test the regulator, current consumption,
-   brownout behavior and runtime separately.
+- Keep each hardware concern in its own module. Prefer small functions and
+  file-local state over unnecessary abstractions.
+- Keep hardware pin assignments and shared timing defaults in config.hh;
+  update documentation when they change.
+- Pass the minimal public data between modules; keep communication details
+  inside their driver implementation.
+- Use non-blocking timing with unsigned millisecond subtraction. No delays
+  for LED patterns, menu input, alarm repetition or the main sampling loop.
+- Keep units explicit in names (Cm, Ms, Counts, Ratio) and handle invalid
+  sensor data before publishing a value or evaluating thresholds.
+- Preserve alarm acknowledgement priority and transaction-like setting
+  edits; a draft must not affect active settings until the final hold.
+- Update calibration and its tests together. Note the limits of the actual
+  reference range rather than inferring accuracy from a fit statistic.
+- Avoid committing generated `.pio/` build products. Add focused host tests
+  for behavior changes, then compile and perform a real-device smoke test.
 
-The original standalone OLED test is available in `examples/oled_smoke/`.
-It can be used when troubleshooting the display wiring.
