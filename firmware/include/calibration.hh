@@ -4,6 +4,7 @@
 constexpr float levelCounts[] = {
     607.0f, 588.2f, 409.5f, 345.5f, 295.5f, 262.5f, 235.7f, 210.5f, 190.0f
 };
+constexpr float levelStepCm = 2.5f;
 constexpr int lastPoint = sizeof(levelCounts) / sizeof(levelCounts[0]) - 1;
 
 inline float heightCm(float counts) {
@@ -14,5 +15,5 @@ inline float heightCm(float counts) {
     while (i < lastPoint - 1 && counts < levelCounts[i + 1]) ++i;
 
     float fraction = (levelCounts[i] - counts) / (levelCounts[i] - levelCounts[i + 1]);
-    return 2.5f * (i + fraction);
+    return levelStepCm * (i + fraction);
 }

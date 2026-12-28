@@ -6,6 +6,10 @@
 #include "config.hh"
 #include "sensor.hh"
 
+static constexpr unsigned long retryMs = 2000;
+static constexpr unsigned long settleMs = 1000;
+static constexpr float smoothing = 0.2f;
+
 static Adafruit_MPR121 mpr;
 static bool running = false;
 static unsigned long lastSample = 0;
@@ -32,10 +36,28 @@ static bool startProbe() {
            mpr.readRegister8(MPR121_ECR) == 0x81;
 }
 
-bool sensorUpdate(Measurement &reading, float &serialCm) {
+static void updateLiveReading(Measurement &reading, uint16_t value) {
+    // Smooth the live view, starting fresh after each sensor restart.
+    if (reading.state == SensorState::WarmingUp)
+        reading.counts = value;
+    else
+        reading.counts += smoothing * (value - reading.counts);
+    reading.cm = heightCm(reading.counts);
+    reading.state = SensorState::Ready;
+}
+
+static bool updateAverage(uint16_t value, float &averageCm) {
+    sum += value;
+    if (++samples < SAMPLE_COUNT) return false;
+    averageCm = heightCm(float(sum) / SAMPLE_COUNT);
+    sum = samples = 0;
+    return true;
+}
+
+bool sensorUpdate(Measurement &reading, float &averageCm) {
     unsigned long now = millis();
     if (!running) {
-        if (reading.state == SensorState::Fault && now - lastAttempt < 2000UL)
+        if (reading.state == SensorState::Fault && now - lastAttempt < retryMs)
             return false;
 
         running = startProbe();
@@ -47,7 +69,7 @@ bool sensorUpdate(Measurement &reading, float &serialCm) {
 
     if (now - lastSample < SAMPLE_INTERVAL_MS) return false;
     lastSample = now;
-    if (reading.state == SensorState::WarmingUp && now - lastAttempt < 1000UL)
+    if (reading.state == SensorState::WarmingUp && now - lastAttempt < settleMs)
         return false; // Let the filters settle
 
     uint16_t value = mpr.filteredData(0);
@@ -59,18 +81,6 @@ bool sensorUpdate(Measurement &reading, float &serialCm) {
         return false;
     }
 
-    // Smooth the live view, starting fresh after each sensor restart.
-    if (reading.state == SensorState::WarmingUp)
-        reading.counts = value;
-    else
-        reading.counts += 0.2f * (value - reading.counts);
-    reading.cm = heightCm(reading.counts);
-    reading.state = SensorState::Ready;
-
-    // Keep the 50-sample serial average independent of the display filter.
-    sum += value;
-    if (++samples < SAMPLE_COUNT) return false;
-    serialCm = heightCm(float(sum) / SAMPLE_COUNT);
-    sum = samples = 0;
-    return true;
+    updateLiveReading(reading, value);
+    return updateAverage(value, averageCm);
 }

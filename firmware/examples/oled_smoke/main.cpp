@@ -5,7 +5,6 @@
 #include <Adafruit_SSD1306.h>
 
 #include "config.hh"
-#include "utils.hh"
 
 Adafruit_SSD1306 display(
     OLED_WIDTH,

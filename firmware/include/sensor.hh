@@ -10,4 +10,4 @@ struct Measurement {
 
 void sensorInit();
 // The live reading updates per sample. Returns true for each complete serial average.
-bool sensorUpdate(Measurement &reading, float &serialCm);
+bool sensorUpdate(Measurement &reading, float &averageCm);

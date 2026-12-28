@@ -34,6 +34,20 @@ In that case the firmware clears the displayed height, pauses serial output
 and retries every two seconds. Blue and the buzzer stay off. Outputs assume
 active-high wiring. The original OLED test is in `examples/oled_smoke/`.
 
+## Firmware layout
+
+Start in `src/main.cpp`. Each loop polls the button, samples the sensor when
+due, prints completed averages and updates the outputs and screen.
+
+| File | Responsibility |
+| --- | --- |
+| `src/button.cpp` | Debounce GPIO34 and report one event per press |
+| `src/sensor.cpp` | Configure the MPR121, retry faults, filter live readings and average samples |
+| `src/ui.cpp` | Switch views, draw the screen and send changed OLED regions |
+| `src/outputs.cpp` | Set safe startup levels and show sensor status on the LEDs |
+| `include/calibration.hh` | Convert counts to height using the measured points |
+| `include/config.hh` | Define GPIO assignments, sensor registers and timing |
+
 ## Bench check
 
 1. Keep the rod installed. Tap for counts and compare empty, 2.5, 10 and
