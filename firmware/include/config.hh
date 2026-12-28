@@ -2,7 +2,7 @@
 #define CONFIG_HH
 
 #define SDA_PIN  22
-#define SDC_PIN  23
+#define SCL_PIN  23
 
 #define RED_LED_PIN 25
 #define GREEN_LED_PIN 27
@@ -21,5 +21,11 @@
 #define OLED_RST  14
 #define OLED_DC   18
 #define OLED_CS   32
+
+#define MPR_ADDR 0x5A
+#define MPR_CONFIG1 0x14  // 20 uA
+#define MPR_CONFIG2 0x62  // 2 us charge, 4 ms electrode interval
+#define SAMPLE_INTERVAL_MS 20UL
+#define SAMPLE_COUNT 50
 
 #endif
