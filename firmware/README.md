@@ -8,16 +8,22 @@ pio run -t upload
 pio device monitor -b 115200
 ```
 
-The first reading takes about two seconds. After a one-second settling period,
-the ESP32 averages 50 samples spaced 20 ms apart. Serial prints one height
-in cm per line. Tap the button to switch the OLED between height and averaged
-ELE0 counts. Holding it produces one press. Counts are MPR121 filtered data,
-not picofarads.
+After one second of settling, the ESP32 samples ELE0 every 20 ms.
+
+- The OLED shows the first sample immediately after settling. It redraws
+  every 40 ms (up to 25 fps) using a smoothed value. Each sample moves the
+  displayed count 20% of the way toward the latest reading. The bar spans
+  the calibrated range and stays full above it.
+- Tap to switch between height and smoothed ELE0 counts. Holding the button
+  produces one press. Counts are MPR121 filtered data, not picofarads.
+- Serial prints one height in cm per 50 samples, starting about two seconds
+  after boot. This uses the original one-second average, so the two views
+  can differ while pouring.
 
 | Device | ESP32 GPIO |
 | --- | --- |
 | MPR121 at 0x5A, probe on ELE0 | SDA 22, SCL 23 |
-| SSD1306 128x64, software SPI | D0 13, D1 21, RES 14, DC 18, CS 32 |
+| SSD1306 128x64, hardware SPI at 8 MHz | D0 13, D1 21, RES 14, DC 18, CS 32 |
 | Button | 34, external pull-up to 3.3 V, pressed to GND |
 | LEDs | Red 25, green 27, blue 26 |
 | Buzzer | 19 |

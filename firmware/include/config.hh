@@ -21,6 +21,7 @@
 #define OLED_RST  14
 #define OLED_DC   18
 #define OLED_CS   32
+#define OLED_FRAME_MS 40UL  // Up to 25 frames per second
 
 #define MPR_ADDR 0x5A
 #define MPR_CONFIG1 0x14  // 20 uA

@@ -32,8 +32,7 @@ static bool startProbe() {
            mpr.readRegister8(MPR121_ECR) == 0x81;
 }
 
-// Return true only when the screen or serial output needs updating.
-bool sensorUpdate(Measurement &reading) {
+bool sensorUpdate(Measurement &reading, float &serialCm) {
     unsigned long now = millis();
     if (!running) {
         if (reading.state == SensorState::Fault && now - lastAttempt < 2000UL)
@@ -43,7 +42,7 @@ bool sensorUpdate(Measurement &reading) {
         lastAttempt = lastSample = millis();
         sum = samples = 0;
         reading.state = running ? SensorState::WarmingUp : SensorState::Fault;
-        return true;
+        return false;
     }
 
     if (now - lastSample < SAMPLE_INTERVAL_MS) return false;
@@ -57,14 +56,21 @@ bool sensorUpdate(Measurement &reading) {
         running = false;
         lastAttempt = now;
         reading.state = SensorState::Fault;
-        return true;
+        return false;
     }
 
-    sum += value;
-    if (++samples < SAMPLE_COUNT) return false;
-    reading.counts = float(sum) / SAMPLE_COUNT;
+    // Smooth the live view, starting fresh after each sensor restart.
+    if (reading.state == SensorState::WarmingUp)
+        reading.counts = value;
+    else
+        reading.counts += 0.2f * (value - reading.counts);
     reading.cm = heightCm(reading.counts);
     reading.state = SensorState::Ready;
+
+    // Keep the 50-sample serial average independent of the display filter.
+    sum += value;
+    if (++samples < SAMPLE_COUNT) return false;
+    serialCm = heightCm(float(sum) / SAMPLE_COUNT);
     sum = samples = 0;
     return true;
 }
