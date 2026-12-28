@@ -6,112 +6,125 @@
 #include "config.hh"
 #include "sensor.hh"
 
-static constexpr unsigned long retryMs = 2000;
-static constexpr unsigned long settleMs = 1000;
-static constexpr float smoothing = 0.2f;
+struct SampleBatch {
+    uint32_t sum = 0;
+    unsigned count = 0;
+    uint16_t lowest = 1023;
+    uint16_t highest = 0;
+};
 
 static Adafruit_MPR121 mpr;
-static bool running = false;
-static unsigned long lastSample = 0;
-static unsigned long lastAttempt = 0;
-static unsigned long sum = 0;
-static unsigned int samples = 0;
-static uint16_t lowest, highest;
-static unsigned long feedbackAt;
+static SampleBatch batch;
+static uint32_t lastSample = 0;
+static uint32_t lastAttempt = 0;
+static uint32_t feedbackAt = 0;
 
-void requestZero(Measurement &reading) {
-    if (reading.state != SensorState::Ready) return;
-    reading.zero = ZeroState::Sampling;
-    sum = samples = 0;
-    lowest = 1023;
-    highest = 0;
-}
-
-void sensorInit() {
-    Wire.begin(SDA_PIN, SCL_PIN);
-    Wire.setTimeOut(25);
+static bool registersValid() {
+    return mpr.readRegister8(MPR121_ECR) == 0x81 &&
+           mpr.readRegister8(MPR121_CONFIG1) == MPR_CONFIG1 &&
+           mpr.readRegister8(MPR121_CONFIG2) == MPR_CONFIG2 &&
+           mpr.readRegister8(MPR121_AUTOCONFIG0) == 0;
 }
 
 static bool startProbe() {
+    // Explicitly use the project pins, including after a bus error.
+    if (!Wire.begin(SDA_PIN, SCL_PIN)) return false;
+    Wire.setTimeOut(SENSOR_TIMEOUT_MS);
     if (!mpr.begin(MPR_ADDR)) return false;
 
-    mpr.writeRegister(MPR121_ECR, 0x00);
-    mpr.writeRegister(MPR121_AUTOCONFIG0, 0x00);
+    mpr.writeRegister(MPR121_ECR, 0);
+    mpr.writeRegister(MPR121_AUTOCONFIG0, 0);
     mpr.writeRegister(MPR121_CONFIG1, MPR_CONFIG1);
     mpr.writeRegister(MPR121_CONFIG2, MPR_CONFIG2);
-    mpr.writeRegister(MPR121_ECR, 0x81); // Only ELE0
+    mpr.writeRegister(MPR121_ECR, 0x81); // Enable ELE0 only
+    return registersValid();
+}
 
-    return mpr.readRegister8(MPR121_CONFIG1) == MPR_CONFIG1 &&
-           mpr.readRegister8(MPR121_CONFIG2) == MPR_CONFIG2 &&
-           mpr.readRegister8(MPR121_ECR) == 0x81;
+static void clearReading(Measurement &reading, SensorState state) {
+    reading.state = state;
+    reading.zero = ZeroState::Idle;
+    reading.counts = reading.cm = 0;
+    batch = SampleBatch{};
+}
+
+void sensorInit(Measurement &reading) {
+    const bool ready = startProbe();
+    lastAttempt = lastSample = millis();
+    clearReading(reading, ready ? SensorState::WarmingUp : SensorState::Fault);
+}
+
+void requestZero(Measurement &reading) {
+    if (reading.state != SensorState::Ready || reading.zero == ZeroState::Sampling) return;
+    reading.zero = ZeroState::Sampling;
+    batch = SampleBatch{};
+}
+
+static void addSample(uint16_t value) {
+    batch.sum += value;
+    ++batch.count;
+    if (value < batch.lowest) batch.lowest = value;
+    if (value > batch.highest) batch.highest = value;
 }
 
 static void updateLiveReading(Measurement &reading, uint16_t value) {
-    // Smooth the live view, starting fresh after each sensor restart.
     if (reading.state == SensorState::WarmingUp)
         reading.counts = value;
     else
-        reading.counts += smoothing * (value - reading.counts);
+        reading.counts += LIVE_SMOOTHING * (value - reading.counts);
+
     reading.cm = calibratedHeight(reading.counts, reading.dryCounts);
     reading.state = SensorState::Ready;
 }
 
-static bool updateAverage(Measurement &reading, uint16_t value, float &averageCm) {
-    if (reading.zero == ZeroState::Sampling) {
-        if (value < lowest) lowest = value;
-        if (value > highest) highest = value;
+static void finishZero(Measurement &reading, float mean) {
+    const bool stable = unsigned(batch.highest - batch.lowest) <= ZERO_MAX_SPREAD;
+    if (stable && mean >= minDryCounts && mean <= maxDryCounts) {
+        reading.dryCounts = reading.counts = mean;
+        reading.cm = 0;
+        reading.zero = ZeroState::Saved;
+    } else {
+        reading.zero = ZeroState::Rejected;
     }
-    sum += value;
-    if (++samples < SAMPLE_COUNT) return false;
-    const float mean = float(sum) / SAMPLE_COUNT;
-    if (reading.zero == ZeroState::Sampling) {
-        // Reject moving water and readings far from the original empty point.
-        if (highest - lowest <= 8 && mean >= minDryCounts && mean <= maxDryCounts) {
-            reading.dryCounts = mean;
-            reading.counts = mean;
-            reading.cm = 0;
-            reading.zero = ZeroState::Saved;
-        } else {
-            reading.zero = ZeroState::Rejected;
-        }
-        feedbackAt = millis();
-    }
-    averageCm = calibratedHeight(mean, reading.dryCounts);
-    sum = samples = 0;
-    return true;
+    feedbackAt = millis();
+}
+
+static bool sensorFault(Measurement &reading) {
+    clearReading(reading, SensorState::Fault);
+    lastAttempt = millis();
+    return false;
 }
 
 bool sensorUpdate(Measurement &reading, float &averageCm) {
-    unsigned long now = millis();
-    if ((reading.zero == ZeroState::Saved || reading.zero == ZeroState::Rejected) &&
-        now - feedbackAt >= 1800UL) reading.zero = ZeroState::Idle;
+    const uint32_t now = millis();
 
-    if (!running) {
-        if (reading.state == SensorState::Fault && now - lastAttempt < retryMs)
-            return false;
-
-        running = startProbe();
-        lastAttempt = lastSample = millis();
-        sum = samples = 0;
-        reading.state = running ? SensorState::WarmingUp : SensorState::Fault;
+    if (reading.state == SensorState::Fault) {
+        if (now - lastAttempt >= SENSOR_RETRY_MS) sensorInit(reading);
         return false;
     }
 
+    if ((reading.zero == ZeroState::Saved || reading.zero == ZeroState::Rejected) &&
+        now - feedbackAt >= ZERO_FEEDBACK_MS)
+        reading.zero = ZeroState::Idle;
+
+    if (reading.state == SensorState::WarmingUp && now - lastAttempt < SENSOR_SETTLE_MS)
+        return false;
     if (now - lastSample < SAMPLE_INTERVAL_MS) return false;
     lastSample = now;
-    if (reading.state == SensorState::WarmingUp && now - lastAttempt < settleMs)
-        return false; // Let the filters settle
 
-    uint16_t value = mpr.filteredData(0);
-    // Reject saturation and failed I2C reads (0xFFFF from Adafruit BusIO).
-    if (value == 0 || value >= 1023) {
-        reading.zero = ZeroState::Idle;
-        running = false;
-        lastAttempt = now;
-        reading.state = SensorState::Fault;
-        return false;
-    }
+    const uint16_t value = mpr.filteredData(0);
+    // Saturation or a failed BusIO read (0xFFFF).
+    if (value == 0 || value >= 1023) return sensorFault(reading);
 
     updateLiveReading(reading, value);
-    return updateAverage(reading, value, averageCm);
+    addSample(value);
+    if (batch.count < SAMPLE_COUNT) return false;
+
+    // Detect a module reset even when the data register returns plausible values.
+    if (!registersValid()) return sensorFault(reading);
+
+    const float mean = float(batch.sum) / batch.count;
+    if (reading.zero == ZeroState::Sampling) finishZero(reading, mean);
+    averageCm = calibratedHeight(mean, reading.dryCounts);
+    batch = SampleBatch{};
+    return true;
 }

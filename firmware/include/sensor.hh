@@ -5,13 +5,15 @@ enum class ZeroState { Idle, Sampling, Saved, Rejected };
 
 struct Measurement {
     SensorState state = SensorState::WarmingUp;
+    ZeroState zero = ZeroState::Idle;
     float counts = 0;
     float cm = 0;
-    ZeroState zero = ZeroState::Idle;
-    float dryCounts = 0; // Zero means use the original table
+    float dryCounts = 0; // Zero means use the original calibration
 };
 
-void sensorInit();
+void sensorInit(Measurement &reading);
 void requestZero(Measurement &reading);
-// The live reading updates per sample. Returns true for each complete serial average.
+
+// Update the live reading when a sample is due.
+// Return true only when a complete, valid average is available.
 bool sensorUpdate(Measurement &reading, float &averageCm);

@@ -3,6 +3,9 @@
 #include "config.hh"
 #include "outputs.hh"
 
+static constexpr uint32_t beepMs = 80;
+static constexpr uint32_t beepPeriodMs = 180;
+
 static void initLow(int pin) {
     pinMode(pin, OUTPUT);
     digitalWrite(pin, LOW);
@@ -15,13 +18,15 @@ void outputsInit() {
     initLow(BUZZER_PIN);
 }
 
-static Status statusFor(const Measurement &reading, Status previous) {
+static Status levelStatus(const Measurement &reading, Status previous) {
     if (reading.state == SensorState::Fault) return Status::Fault;
     if (reading.state == SensorState::WarmingUp) return Status::Starting;
+
     const float cm = reading.cm;
     if (cm >= HIGH_LEVEL_CM ||
         (previous == Status::High && cm >= HIGH_LEVEL_CM - LEVEL_HYSTERESIS_CM))
         return Status::High;
+
     if (reading.zero == ZeroState::Sampling) return Status::Zeroing;
     if (cm < 0.05f) return Status::Empty;
     if (cm <= LOW_LEVEL_CM ||
@@ -30,36 +35,49 @@ static Status statusFor(const Measurement &reading, Status previous) {
     return Status::Normal;
 }
 
+static void setIndicators(Status status, uint32_t elapsed, bool buzzing) {
+    bool red = false, green = false, blue = false;
+
+    switch (status) {
+        case Status::Starting:
+        case Status::Zeroing: blue = elapsed % 300 < 150; break;
+        case Status::Empty:   blue = true; break;
+        case Status::Low:     blue = elapsed % 1600 < 800; break;
+        case Status::Normal:  green = true; break;
+        case Status::High:    red = elapsed % 1000 < 650; break;
+        case Status::Fault:   red = elapsed % 400 < 200; break;
+    }
+
+    // Write only on change.
+    static bool oldRed = false, oldGreen = false, oldBlue = false, oldBuzz = false;
+    if (red != oldRed) digitalWrite(RED_LED_PIN, red);
+    if (green != oldGreen) digitalWrite(GREEN_LED_PIN, green);
+    if (blue != oldBlue) digitalWrite(BLUE_LED_PIN, blue);
+    if (buzzing != oldBuzz) digitalWrite(BUZZER_PIN, buzzing);
+    oldRed = red;
+    oldGreen = green;
+    oldBlue = blue;
+    oldBuzz = buzzing;
+}
+
 Status outputsUpdate(const Measurement &reading) {
     static Status status = Status::Starting;
-    static unsigned long entered = 0;
-    static int lastMask = -1;
-    const unsigned long now = millis();
-    const Status next = statusFor(reading, status);
+    static uint32_t entered = 0;
+    static bool alertActive = false;
+
+    const uint32_t now = millis();
+    const Status next = levelStatus(reading, status);
     if (next != status) {
         status = next;
         entered = now;
+        alertActive = BUZZER_ENABLED && (status == Status::Fault || status == Status::High);
     }
 
-    const unsigned long elapsed = now - entered;
-    const bool fault = status == Status::Fault;
-    const bool high = status == Status::High;
-    const bool red = fault ? (elapsed % 400 < 200) : (high && elapsed % 1000 < 650);
-    const bool green = status == Status::Normal;
-    const bool blue = status == Status::Empty || (status == Status::Low && elapsed % 1600 < 800)
-        || ((status == Status::Starting || status == Status::Zeroing) && elapsed % 300 < 150);
-    // Brief entry alerts. No delay or repeating buzzer while the level stays high.
-    const bool buzz = BUZZER_ENABLED && (fault || high)
-        && (elapsed < 80 || (elapsed >= 180 && elapsed < 260) ||
-            (fault && elapsed >= 360 && elapsed < 440));
+    const uint32_t elapsed = now - entered;
+    const unsigned beeps = status == Status::Fault ? 3 : 2;
+    if (elapsed >= (beeps - 1) * beepPeriodMs + beepMs) alertActive = false;
+    const bool buzzing = alertActive && elapsed % beepPeriodMs < beepMs;
 
-    const int mask = red | (green << 1) | (blue << 2) | (buzz << 3);
-    if (mask != lastMask) {
-        digitalWrite(RED_LED_PIN, red);
-        digitalWrite(GREEN_LED_PIN, green);
-        digitalWrite(BLUE_LED_PIN, blue);
-        digitalWrite(BUZZER_PIN, buzz);
-        lastMask = mask;
-    }
+    setIndicators(status, elapsed, buzzing);
     return status;
 }

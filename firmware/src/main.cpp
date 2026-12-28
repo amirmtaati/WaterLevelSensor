@@ -11,13 +11,14 @@ void setup() {
     Serial.begin(115200);
     outputsInit();
     buttonInit();
-    sensorInit();
     uiInit();
+    sensorInit(reading);
 }
 
 void loop() {
     const ButtonEvent event = buttonUpdate();
     if (event == ButtonEvent::Hold) requestZero(reading);
+
     float averageCm;
     if (sensorUpdate(reading, averageCm)) Serial.println(averageCm, 2);
 

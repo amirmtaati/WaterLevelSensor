@@ -3,29 +3,43 @@
 #include "button.hh"
 #include "config.hh"
 
+static bool lastLevel = HIGH;
+static bool stableLevel = HIGH;
+static bool armed = false;
+static bool holdSent = false;
+static uint32_t changedAt = 0;
+static uint32_t pressedAt = 0;
+
 void buttonInit() {
-    pinMode(BUTTON_PIN, INPUT); // External pull-up on GPIO34
+    pinMode(BUTTON_PIN, INPUT);
+    lastLevel = stableLevel = digitalRead(BUTTON_PIN);
+    changedAt = millis();
+    // Require a release if the button was held during power-up.
+    armed = stableLevel == HIGH;
 }
 
 ButtonEvent buttonUpdate() {
-    static bool last = HIGH, stable = HIGH, held = false;
-    static unsigned long changedAt = 0, pressedAt = 0;
-
+    const uint32_t now = millis();
     const bool level = digitalRead(BUTTON_PIN);
-    const unsigned long now = millis();
-    if (level != last) {
+    if (level != lastLevel) {
+        lastLevel = level;
         changedAt = now;
-        last = level;
     }
 
-    if (level != stable && now - changedAt >= DEBOUNCE_MS) {
-        stable = level;
-        if (stable == HIGH) return held ? ButtonEvent::None : ButtonEvent::Tap;
+    if (level != stableLevel && now - changedAt >= DEBOUNCE_MS) {
+        stableLevel = level;
+        if (stableLevel == HIGH) {
+            const bool tapped = armed && !holdSent;
+            armed = true;
+            return tapped ? ButtonEvent::Tap : ButtonEvent::None;
+        }
         pressedAt = now;
-        held = false;
+        holdSent = false;
     }
-    if (level == LOW && stable == LOW && !held && now - pressedAt >= ZERO_HOLD_MS) {
-        held = true;
+
+    if (armed && level == LOW && stableLevel == LOW && !holdSent &&
+        now - pressedAt >= ZERO_HOLD_MS) {
+        holdSent = true;
         return ButtonEvent::Hold;
     }
     return ButtonEvent::None;

@@ -1,107 +1,79 @@
-# Water level monitor
+# Firmware development
 
-Run these commands from `firmware/` with the ESP32 connected over USB.
+See the [project README](../README.md) for wiring, operation, calibration
+equations and the reference measurements.
 
-```sh
-pio run
-pio run -t upload
-pio device monitor -b 115200
-```
-
-After one second of settling, the ESP32 samples ELE0 every 20 ms.
-
-- The OLED shows the first sample immediately after settling. It checks for
-  changes every 40 ms (up to 25 fps). After the initial full frame, only
-  changed regions are sent over software SPI. Each sample moves the
-  displayed count 20% of the way toward the latest reading. The bar spans
-  the calibrated range and stays full above it.
-- Tap and release to switch between height and smoothed ELE0 counts.
-  Hold for two seconds only when the probe is empty. Counts are MPR121 filtered data, not picofarads.
-- Serial prints one height in cm per 50 samples, starting about two seconds
-  after boot. This uses the original one-second average, so the two views
-  can differ while pouring.
-
-| Device | ESP32 GPIO |
-| --- | --- |
-| MPR121 at 0x5A, probe on ELE0 | SDA 22, SCL 23 |
-| SSD1306 128x64, software SPI | D0 13, D1 21, RES 14, DC 18, CS 32 |
-| Button | 34, external pull-up to 3.3 V, pressed to GND |
-| LEDs | Red 25, green 27, blue 26 |
-| Buzzer | 19 |
-
-## Set zero after power-up
-
-1. Leave the probe in its normal mounting with no water touching it.
-   Let any droplets drain and wait for a steady reading.
-2. Hold the button for two seconds. Release when ZEROING appears, then
-   keep the probe still for one second. Look for "Zero set for session".
-3. If rejected, check the raw counts and repeat. The 50 new samples must
-   span at most eight counts with a mean between 570 and 640. The previous
-   zero stays active on rejection. Zeroing restarts the serial average.
-
-Only zero when empty. Shallow water can give the same reading as a dry
-probe. The firmware never assumes the probe is dry on startup. It keeps
-the correction in RAM until power-off or reset. Both the OLED and serial
-use the correction. A three-count band suppresses small dry fluctuations.
-The curve below 5 cm is adjusted to match the new reference. Retest shallow
-levels with a ruler. Measurements at 5 cm and higher use the original curve.
-
-## Indicators and warnings
-
-The percentage and bar show height relative to the calibrated 20 cm range,
-not volume. The small mark above the bar indicates the high warning.
-Readings above the calibrated range are estimates.
-
-| State | LED | Sound on entry |
-| --- | --- | --- |
-| Starting or zeroing | Fast blue blink | Silent |
-| Empty | Steady blue | Silent |
-| Low, up to 2.5 cm | Slow blue blink | Silent |
-| Normal | Steady green | Silent |
-| High, from 18 cm | Red blink | Two short beeps |
-| Sensor fault or saturation | Fast red blink | Three short beeps |
-
-Low clears at 3 cm and high clears below 17.5 cm to prevent repeated
-alerts near a threshold. A fault hides the height, stops serial readings
-and retries the sensor every two seconds. This is a measurement aid.
-Do not rely on it as the sole overflow protection.
-
-Outputs assume active-high LEDs and an active buzzer with a transistor
-driver on GPIO19. Set BUZZER_ENABLED to 0 in `include/config.hh` for silent
-operation. The original OLED test is in `examples/oled_smoke/`.
-
-## Firmware layout
-
-Start in `src/main.cpp`. Each loop polls the button, samples the sensor when
-due, prints completed averages and updates the outputs and screen.
+## Modules
 
 | File | Responsibility |
 | --- | --- |
-| `src/button.cpp` | Debounce GPIO34 and distinguish taps and holds |
-| `src/sensor.cpp` | Configure the MPR121, retry faults, filter live readings and average samples |
-| `src/ui.cpp` | Switch views, draw the screen and send changed OLED regions |
-| `src/outputs.cpp` | Classify levels and time LED and buzzer patterns |
-| `include/calibration.hh` | Convert counts to height using the measured points |
-| `include/config.hh` | Define GPIO assignments, sensor registers and timing |
+| `src/main.cpp` | Coordinate updates and publish completed serial averages |
+| `src/sensor.cpp` | MPR121 configuration, sampling, smoothing, zeroing and recovery |
+| `src/calibration.cpp` | Piecewise linear conversion and reciprocal reference formula |
+| `src/button.cpp` | Debounced tap and hold events |
+| `src/outputs.cpp` | Level status, LED patterns and buzzer timing |
+| `src/ui.cpp` | View changes, OLED drawing and partial framebuffer transfer |
+| `include/config.hh` | GPIO assignments, MPR121 registers, timing and warning settings |
+| `include/calibration.hh` | Reference readings, spacing and dry-calibration parameters |
 
-## Bench check
+Use the corresponding header when calling a module. Keep shared state limited
+to the measurement passed through `main.cpp`. Implementation details stay
+private in each source file. Do not introduce blocking delays into the
+application loop. Library I/O and OLED transfers take a finite amount of time,
+so sampling and rendering intervals are targets rather than hard deadlines.
 
-1. Keep the rod installed. Tap for counts and compare empty, 2.5, 10 and
-   20 cm against 607, 588.2, 295.5 and 190. Repeat while draining.
-2. The starting settings in `include/config.hh` use 20 µA and 2 µs. Confirm
-   they reproduce your measurements before relying on the heights. Sensor
-   settings, mounting and water can all change the counts.
-3. If necessary, replace the nine entries in `include/calibration.hh` with
-   steady averages at 2.5 cm intervals from 0 to 20 cm. Keep the values
-   strictly decreasing. Recheck the small difference between empty and
-   2.5 cm. Verify at intermediate heights such as 6 and 13 cm.
-4. The firmware interpolates between adjacent points. Counts above the
-   empty value give zero. Below 190, the last slope gives an estimate.
-   The OLED flags it, while serial remains numeric. Extend the table with
-   measurements at 22.5 and 25 cm to calibrate that range.
+The OLED checks for updates every 40 ms. Only changed page regions are sent
+after the initial full frame, reducing flicker and unnecessary SPI traffic.
+The sensor samples every 20 ms, using exponential smoothing for the live
+display and independent 50-sample means for serial. The sensor checks its
+register configuration before reporting each completed average. On failure
+or saturation it invalidates the displayed height, pauses serial readings
+and retries after two seconds. The temporary dry calibration is retained
+through sensor recovery.
 
-For a quick check of the conversion logic on a computer, run
+## Build and tests
+
+The pinned PlatformIO platform and Adafruit dependencies are in
+`platformio.ini`. From this directory:
 
 ```sh
-g++ -std=c++11 -Iinclude test/calibration.cpp -o /tmp/check-level && /tmp/check-level
+pio run -t clean
+pio run
+pio run -t upload
+pio device monitor
 ```
+
+Run the hardware-independent regression tests from this directory using
+GCC or another C++11-compatible host compiler:
+
+```sh
+sh test/run.sh
+```
+
+The tests cover all calibration knots, the reciprocal fit, dry zero and
+monotonicity, boot with the button held, debouncing, alarm hysteresis,
+timer rollover, configuration loss, bus failure, sensor disconnection,
+OLED initialization failure, and partial window transfers reconstructed
+in simulated display memory. They exercise the production source files
+against lightweight hardware doubles. They cannot establish actual
+electrical stability or measurement accuracy.
+
+## Bench checklist
+
+1. Confirm all GPIO assignments match the project wiring and power the
+   ESP32 from USB. Keep the rod in its normal mounting position.
+2. With no water on the probe, tap to read ELE0 counts. Hold the button
+   to zero, then confirm a stable 0 cm display and serial reading.
+3. Check 2.5, 5, 10, 15 and 20 cm against a ruler with the probe installed.
+   Repeat while draining and measure intervening levels.
+4. Fill past 18 cm. Verify the red LED, two beeps and high warning. Lower
+   the level below 17.5 cm and check the warning clears.
+5. Turn off power before disconnecting the MPR121. Restart with the module
+   disconnected and verify fault status. Power off, reconnect and restart.
+6. Verify stable OLED updates, including when LEDs and the buzzer operate.
+   Confirm the actual buzzer rating and driver circuit.
+7. For actual battery operation, test the regulator, current consumption,
+   brownout behavior and runtime separately.
+
+The original standalone OLED test is available in `examples/oled_smoke/`.
+It can be used when troubleshooting the display wiring.

@@ -1,4 +1,5 @@
 #include <cassert>
+#include <cmath>
 #include "calibration.hh"
 
 int main() {
@@ -8,6 +9,16 @@ int main() {
     assert(heightCm(650.0f) == 0.0f);
     assert(heightCm(200.25f) == 18.75f);
     assert(heightCm(180.0f) > 20.0f);
+
+    // Independent check of the reciprocal fit against the nine references.
+    float squaredError = 0;
+    for (int i = 0; i <= lastPoint; ++i) {
+        const float error = linearizedHeightCm(levelCounts[i]) - levelStepCm * i;
+        squaredError += error * error;
+    }
+    const float rmse = std::sqrt(squaredError / (lastPoint + 1));
+    assert(std::fabs(rmse - 0.54547f) < 0.001f);
+    assert(std::isnan(linearizedHeightCm(0)));
 
     const float dry = 588.2f;
     assert(calibratedHeight(dry, 0) == 2.5f);

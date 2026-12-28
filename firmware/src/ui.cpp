@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <cstring>
+#include <cmath>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 
@@ -26,8 +27,8 @@ static void sendPage(uint8_t page, uint8_t left, uint8_t right, const uint8_t *d
 }
 
 // SSD1306 memory is arranged in eight-pixel-high rows called pages.
-static void refreshOled() {
-    static uint8_t sent[OLED_WIDTH * OLED_HEIGHT / 8];
+static void flushChanges() {
+    static uint8_t sent[OLED_WIDTH * OLED_HEIGHT / 8]; // Last transmitted frame
     static bool firstFrame = true;
     const uint8_t *frame = display.getBuffer();
 
@@ -74,7 +75,7 @@ static void drawBar(float cm) {
     display.drawRect(0, 42, OLED_WIDTH, 8, SSD1306_WHITE);
     if (fill > 0) display.fillRect(2, 44, fill, 4, SSD1306_WHITE);
     // Marker above the bar shows the high-level threshold.
-    const int mark = 2 + lroundf(width * HIGH_LEVEL_CM / fullCm);
+    const int mark = 2 + lroundf(width * fminf(HIGH_LEVEL_CM / fullCm, 1.0f));
     display.fillRect(mark - 1, 40, 3, 2, SSD1306_WHITE);
 }
 
@@ -98,27 +99,35 @@ static const char *footer(const Measurement &reading, Status status) {
     if (reading.zero == ZeroState::Saved) return "Zero set for session";
     if (reading.zero == ZeroState::Rejected) return "Retry dry and still";
     if (showCounts) return "Tap for height";
-    if (reading.counts >= minDryCounts && reading.counts <= maxDryCounts) return "Dry? Hold 2s to zero";
+    if (reading.dryCounts == 0 && reading.counts >= minDryCounts &&
+        reading.counts <= maxDryCounts) return "Dry? Hold 2s to zero";
     return "Tap for ELE0 counts";
 }
 
-static void drawScreen(const Measurement &reading, Status status) {
-    display.clearDisplay();
+static void drawHeader(Status status) {
     display.setTextSize(1);
     display.setCursor(0, 1);
     display.print(showCounts ? "ELE0" : "LEVEL");
     display.setCursor(37, 1);
     display.print(label(status));
+}
+
+static void drawPercentage(float cm) {
+    char percent[6];
+    if (cm > fullCm)
+        snprintf(percent, sizeof(percent), ">100%%");
+    else
+        snprintf(percent, sizeof(percent), "%4d%%", int(lroundf(100 * cm / fullCm)));
+    display.setCursor(98, 1);
+    display.print(percent);
+}
+
+static void drawScreen(const Measurement &reading, Status status) {
+    display.clearDisplay();
+    drawHeader(status);
 
     if (reading.state == SensorState::Ready) {
-        char percent[6];
-        if (reading.cm > fullCm) {
-            strcpy(percent, ">100%");
-        } else {
-            snprintf(percent, sizeof(percent), "%4d%%", int(lroundf(100 * reading.cm / fullCm)));
-        }
-        display.setCursor(98, 1);
-        display.print(percent);
+        drawPercentage(reading.cm);
         drawValue(reading);
         drawBar(reading.cm);
         display.setTextSize(1);
@@ -133,7 +142,7 @@ static void drawScreen(const Measurement &reading, Status status) {
             display.print("Measuring...");
         }
     }
-    refreshOled();
+    flushChanges();
 }
 
 void uiInit() {
@@ -145,10 +154,10 @@ void uiInit() {
 }
 
 void uiUpdate(const Measurement &reading, Status status, bool clicked) {
-    static unsigned long lastFrame = 0;
+    static uint32_t lastFrame = 0;
     static Status lastStatus = Status::Starting;
     if (!oledReady) return;
-    const unsigned long now = millis();
+    const uint32_t now = millis();
     const bool due = reading.state == SensorState::Ready && now - lastFrame >= OLED_FRAME_MS;
     if (!clicked && !due && status == lastStatus) return;
     if (clicked) showCounts = !showCounts;
