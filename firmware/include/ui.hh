@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sensor.hh"
+#include "outputs.hh"
 
 void uiInit();
-void uiUpdate(const Measurement &reading, bool clicked);
+void uiUpdate(const Measurement &reading, Status status, bool clicked);

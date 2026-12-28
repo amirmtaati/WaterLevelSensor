@@ -16,6 +16,16 @@ static unsigned long lastSample = 0;
 static unsigned long lastAttempt = 0;
 static unsigned long sum = 0;
 static unsigned int samples = 0;
+static uint16_t lowest, highest;
+static unsigned long feedbackAt;
+
+void requestZero(Measurement &reading) {
+    if (reading.state != SensorState::Ready) return;
+    reading.zero = ZeroState::Sampling;
+    sum = samples = 0;
+    lowest = 1023;
+    highest = 0;
+}
 
 void sensorInit() {
     Wire.begin(SDA_PIN, SCL_PIN);
@@ -42,20 +52,40 @@ static void updateLiveReading(Measurement &reading, uint16_t value) {
         reading.counts = value;
     else
         reading.counts += smoothing * (value - reading.counts);
-    reading.cm = heightCm(reading.counts);
+    reading.cm = calibratedHeight(reading.counts, reading.dryCounts);
     reading.state = SensorState::Ready;
 }
 
-static bool updateAverage(uint16_t value, float &averageCm) {
+static bool updateAverage(Measurement &reading, uint16_t value, float &averageCm) {
+    if (reading.zero == ZeroState::Sampling) {
+        if (value < lowest) lowest = value;
+        if (value > highest) highest = value;
+    }
     sum += value;
     if (++samples < SAMPLE_COUNT) return false;
-    averageCm = heightCm(float(sum) / SAMPLE_COUNT);
+    const float mean = float(sum) / SAMPLE_COUNT;
+    if (reading.zero == ZeroState::Sampling) {
+        // Reject moving water and readings far from the original empty point.
+        if (highest - lowest <= 8 && mean >= minDryCounts && mean <= maxDryCounts) {
+            reading.dryCounts = mean;
+            reading.counts = mean;
+            reading.cm = 0;
+            reading.zero = ZeroState::Saved;
+        } else {
+            reading.zero = ZeroState::Rejected;
+        }
+        feedbackAt = millis();
+    }
+    averageCm = calibratedHeight(mean, reading.dryCounts);
     sum = samples = 0;
     return true;
 }
 
 bool sensorUpdate(Measurement &reading, float &averageCm) {
     unsigned long now = millis();
+    if ((reading.zero == ZeroState::Saved || reading.zero == ZeroState::Rejected) &&
+        now - feedbackAt >= 1800UL) reading.zero = ZeroState::Idle;
+
     if (!running) {
         if (reading.state == SensorState::Fault && now - lastAttempt < retryMs)
             return false;
@@ -75,6 +105,7 @@ bool sensorUpdate(Measurement &reading, float &averageCm) {
     uint16_t value = mpr.filteredData(0);
     // Reject saturation and failed I2C reads (0xFFFF from Adafruit BusIO).
     if (value == 0 || value >= 1023) {
+        reading.zero = ZeroState::Idle;
         running = false;
         lastAttempt = now;
         reading.state = SensorState::Fault;
@@ -82,5 +113,5 @@ bool sensorUpdate(Measurement &reading, float &averageCm) {
     }
 
     updateLiveReading(reading, value);
-    return updateAverage(value, averageCm);
+    return updateAverage(reading, value, averageCm);
 }

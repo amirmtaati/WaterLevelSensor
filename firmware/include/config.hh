@@ -10,8 +10,13 @@
 
 #define BUTTON_PIN 34
 #define DEBOUNCE_MS 50
+#define ZERO_HOLD_MS 2000UL
 
 #define BUZZER_PIN 19
+#define BUZZER_ENABLED 1  // Active-high buzzer with a driver transistor
+#define HIGH_LEVEL_CM 18.0f
+#define LOW_LEVEL_CM 2.5f
+#define LEVEL_HYSTERESIS_CM 0.5f
 
 #define OLED_WIDTH  128
 #define OLED_HEIGHT 64

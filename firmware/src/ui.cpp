@@ -69,37 +69,69 @@ static void drawValue(const Measurement &reading) {
 }
 
 static void drawBar(float cm) {
-    constexpr float fullCm = levelStepCm * lastPoint;
     constexpr int width = OLED_WIDTH - 4;
     const int fill = lroundf(width * fminf(cm / fullCm, 1.0f));
-    display.drawRect(0, 41, OLED_WIDTH, 9, SSD1306_WHITE);
-    if (fill > 0) display.fillRect(2, 43, fill, 5, SSD1306_WHITE);
+    display.drawRect(0, 42, OLED_WIDTH, 8, SSD1306_WHITE);
+    if (fill > 0) display.fillRect(2, 44, fill, 4, SSD1306_WHITE);
+    // Marker above the bar shows the high-level threshold.
+    const int mark = 2 + lroundf(width * HIGH_LEVEL_CM / fullCm);
+    display.fillRect(mark - 1, 40, 3, 2, SSD1306_WHITE);
 }
 
-static const char *footer(float counts) {
-    if (counts < levelCounts[lastPoint]) return "Above range: estimate";
-    if (counts > levelCounts[0]) return "Above empty count";
-    return showCounts ? "Tap for height" : "Tap for ELE0 counts";
+static const char *label(Status status) {
+    switch (status) {
+        case Status::Starting: return "STARTING";
+        case Status::Zeroing:  return "ZEROING";
+        case Status::Empty:    return "EMPTY";
+        case Status::Low:      return "LOW";
+        case Status::Normal:   return "NORMAL";
+        case Status::High:     return "HIGH !";
+        case Status::Fault:    return "FAULT";
+    }
+    return "";
 }
 
-static void drawScreen(const Measurement &reading) {
+static const char *footer(const Measurement &reading, Status status) {
+    if (reading.cm > fullCm) return "ABOVE RANGE: ESTIMATE";
+    if (status == Status::High) return "HIGH WATER - CHECK";
+    if (reading.zero == ZeroState::Sampling) return "Keep probe still";
+    if (reading.zero == ZeroState::Saved) return "Zero set for session";
+    if (reading.zero == ZeroState::Rejected) return "Retry dry and still";
+    if (showCounts) return "Tap for height";
+    if (reading.counts >= minDryCounts && reading.counts <= maxDryCounts) return "Dry? Hold 2s to zero";
+    return "Tap for ELE0 counts";
+}
+
+static void drawScreen(const Measurement &reading, Status status) {
     display.clearDisplay();
     display.setTextSize(1);
-    display.setCursor(0, 0);
-    display.print(showCounts ? "MPR121 / ELE0" : "WATER LEVEL");
-    display.setCursor(0, 22);
+    display.setCursor(0, 1);
+    display.print(showCounts ? "ELE0" : "LEVEL");
+    display.setCursor(37, 1);
+    display.print(label(status));
 
-    if (reading.state == SensorState::Fault) {
-        display.println("Check MPR121 / probe");
-        display.println("Retrying...");
-    } else if (reading.state == SensorState::WarmingUp) {
-        display.print("Measuring...");
-    } else {
+    if (reading.state == SensorState::Ready) {
+        char percent[6];
+        if (reading.cm > fullCm) {
+            strcpy(percent, ">100%");
+        } else {
+            snprintf(percent, sizeof(percent), "%4d%%", int(lroundf(100 * reading.cm / fullCm)));
+        }
+        display.setCursor(98, 1);
+        display.print(percent);
         drawValue(reading);
         drawBar(reading.cm);
         display.setTextSize(1);
         display.setCursor(0, 56);
-        display.print(footer(reading.counts));
+        display.print(footer(reading, status));
+    } else {
+        display.setCursor(0, 22);
+        if (status == Status::Fault) {
+            display.println("Check MPR121 / probe");
+            display.println("Retrying...");
+        } else {
+            display.print("Measuring...");
+        }
     }
     refreshOled();
 }
@@ -107,23 +139,20 @@ static void drawScreen(const Measurement &reading) {
 void uiInit() {
     oledReady = display.begin(SSD1306_SWITCHCAPVCC);
     if (!oledReady) return;
-
     display.setTextColor(SSD1306_WHITE);
     display.setTextWrap(false);
-    drawScreen(Measurement{});
+    drawScreen(Measurement{}, Status::Starting);
 }
 
-void uiUpdate(const Measurement &reading, bool clicked) {
+void uiUpdate(const Measurement &reading, Status status, bool clicked) {
     static unsigned long lastFrame = 0;
-    static SensorState lastState = SensorState::WarmingUp;
+    static Status lastStatus = Status::Starting;
     if (!oledReady) return;
-
     const unsigned long now = millis();
     const bool due = reading.state == SensorState::Ready && now - lastFrame >= OLED_FRAME_MS;
-    if (!clicked && !due && reading.state == lastState) return;
-
+    if (!clicked && !due && status == lastStatus) return;
     if (clicked) showCounts = !showCounts;
-    drawScreen(reading);
+    drawScreen(reading, status);
     lastFrame = now;
-    lastState = reading.state;
+    lastStatus = status;
 }

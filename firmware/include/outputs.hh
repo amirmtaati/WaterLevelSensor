@@ -2,5 +2,7 @@
 
 #include "sensor.hh"
 
+enum class Status { Starting, Zeroing, Empty, Low, Normal, High, Fault };
+
 void outputsInit();
-void outputsUpdate(SensorState state);
+Status outputsUpdate(const Measurement &reading);

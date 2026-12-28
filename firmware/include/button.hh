@@ -1,4 +1,6 @@
 #pragma once
 
+enum class ButtonEvent { None, Tap, Hold };
+
 void buttonInit();
-bool buttonClicked();
+ButtonEvent buttonUpdate();

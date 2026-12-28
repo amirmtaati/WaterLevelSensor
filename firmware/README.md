@@ -15,8 +15,8 @@ After one second of settling, the ESP32 samples ELE0 every 20 ms.
   changed regions are sent over software SPI. Each sample moves the
   displayed count 20% of the way toward the latest reading. The bar spans
   the calibrated range and stays full above it.
-- Tap to switch between height and smoothed ELE0 counts. Holding the button
-  produces one press. Counts are MPR121 filtered data, not picofarads.
+- Tap and release to switch between height and smoothed ELE0 counts.
+  Hold for two seconds only when the probe is empty. Counts are MPR121 filtered data, not picofarads.
 - Serial prints one height in cm per 50 samples, starting about two seconds
   after boot. This uses the original one-second average, so the two views
   can differ while pouring.
@@ -29,10 +29,46 @@ After one second of settling, the ESP32 samples ELE0 every 20 ms.
 | LEDs | Red 25, green 27, blue 26 |
 | Buzzer | 19 |
 
-Green means a reading is available. Red means a sensor error or saturation.
-In that case the firmware clears the displayed height, pauses serial output
-and retries every two seconds. Blue and the buzzer stay off. Outputs assume
-active-high wiring. The original OLED test is in `examples/oled_smoke/`.
+## Set zero after power-up
+
+1. Leave the probe in its normal mounting with no water touching it.
+   Let any droplets drain and wait for a steady reading.
+2. Hold the button for two seconds. Release when ZEROING appears, then
+   keep the probe still for one second. Look for "Zero set for session".
+3. If rejected, check the raw counts and repeat. The 50 new samples must
+   span at most eight counts with a mean between 570 and 640. The previous
+   zero stays active on rejection. Zeroing restarts the serial average.
+
+Only zero when empty. Shallow water can give the same reading as a dry
+probe. The firmware never assumes the probe is dry on startup. It keeps
+the correction in RAM until power-off or reset. Both the OLED and serial
+use the correction. A three-count band suppresses small dry fluctuations.
+The curve below 5 cm is adjusted to match the new reference. Retest shallow
+levels with a ruler. Measurements at 5 cm and higher use the original curve.
+
+## Indicators and warnings
+
+The percentage and bar show height relative to the calibrated 20 cm range,
+not volume. The small mark above the bar indicates the high warning.
+Readings above the calibrated range are estimates.
+
+| State | LED | Sound on entry |
+| --- | --- | --- |
+| Starting or zeroing | Fast blue blink | Silent |
+| Empty | Steady blue | Silent |
+| Low, up to 2.5 cm | Slow blue blink | Silent |
+| Normal | Steady green | Silent |
+| High, from 18 cm | Red blink | Two short beeps |
+| Sensor fault or saturation | Fast red blink | Three short beeps |
+
+Low clears at 3 cm and high clears below 17.5 cm to prevent repeated
+alerts near a threshold. A fault hides the height, stops serial readings
+and retries the sensor every two seconds. This is a measurement aid.
+Do not rely on it as the sole overflow protection.
+
+Outputs assume active-high LEDs and an active buzzer with a transistor
+driver on GPIO19. Set BUZZER_ENABLED to 0 in `include/config.hh` for silent
+operation. The original OLED test is in `examples/oled_smoke/`.
 
 ## Firmware layout
 
@@ -41,10 +77,10 @@ due, prints completed averages and updates the outputs and screen.
 
 | File | Responsibility |
 | --- | --- |
-| `src/button.cpp` | Debounce GPIO34 and report one event per press |
+| `src/button.cpp` | Debounce GPIO34 and distinguish taps and holds |
 | `src/sensor.cpp` | Configure the MPR121, retry faults, filter live readings and average samples |
 | `src/ui.cpp` | Switch views, draw the screen and send changed OLED regions |
-| `src/outputs.cpp` | Set safe startup levels and show sensor status on the LEDs |
+| `src/outputs.cpp` | Classify levels and time LED and buzzer patterns |
 | `include/calibration.hh` | Convert counts to height using the measured points |
 | `include/config.hh` | Define GPIO assignments, sensor registers and timing |
 

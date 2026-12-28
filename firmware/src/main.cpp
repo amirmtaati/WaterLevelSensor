@@ -16,11 +16,11 @@ void setup() {
 }
 
 void loop() {
-    const bool clicked = buttonClicked();
-    const SensorState previous = reading.state;
+    const ButtonEvent event = buttonUpdate();
+    if (event == ButtonEvent::Hold) requestZero(reading);
     float averageCm;
     if (sensorUpdate(reading, averageCm)) Serial.println(averageCm, 2);
 
-    if (reading.state != previous) outputsUpdate(reading.state);
-    uiUpdate(reading, clicked);
+    const Status status = outputsUpdate(reading);
+    uiUpdate(reading, status, event == ButtonEvent::Tap);
 }

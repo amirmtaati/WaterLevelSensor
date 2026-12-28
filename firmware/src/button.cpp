@@ -7,20 +7,26 @@ void buttonInit() {
     pinMode(BUTTON_PIN, INPUT); // External pull-up on GPIO34
 }
 
-bool buttonClicked() {
-    static bool lastLevel = HIGH;
-    static bool stableLevel = HIGH;
-    static unsigned long changedAt = 0;
+ButtonEvent buttonUpdate() {
+    static bool last = HIGH, stable = HIGH, held = false;
+    static unsigned long changedAt = 0, pressedAt = 0;
 
     const bool level = digitalRead(BUTTON_PIN);
     const unsigned long now = millis();
-    if (level != lastLevel) {
+    if (level != last) {
         changedAt = now;
-        lastLevel = level;
+        last = level;
     }
 
-    if (level == stableLevel || now - changedAt < DEBOUNCE_MS) return false;
-
-    stableLevel = level;
-    return level == LOW;
+    if (level != stable && now - changedAt >= DEBOUNCE_MS) {
+        stable = level;
+        if (stable == HIGH) return held ? ButtonEvent::None : ButtonEvent::Tap;
+        pressedAt = now;
+        held = false;
+    }
+    if (level == LOW && stable == LOW && !held && now - pressedAt >= ZERO_HOLD_MS) {
+        held = true;
+        return ButtonEvent::Hold;
+    }
+    return ButtonEvent::None;
 }
