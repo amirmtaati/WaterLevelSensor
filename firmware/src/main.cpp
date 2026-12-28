@@ -1,11 +1,13 @@
 #include <Arduino.h>
 
 #include "button.hh"
+#include "config.hh"
 #include "outputs.hh"
 #include "sensor.hh"
 #include "ui.hh"
 
 static Measurement reading;
+static unsigned maxHeightCm = DEFAULT_MAX_HEIGHT_CM;
 
 void setup() {
     Serial.begin(115200);
@@ -16,12 +18,11 @@ void setup() {
 }
 
 void loop() {
-    const ButtonEvent event = buttonUpdate();
-    if (event == ButtonEvent::Hold) requestZero(reading);
+    uiInput(buttonUpdate(), maxHeightCm);
 
     float averageCm;
     if (sensorUpdate(reading, averageCm)) Serial.println(averageCm, 2);
 
-    const Status status = outputsUpdate(reading);
-    uiUpdate(reading, status, event == ButtonEvent::Tap);
+    const Status status = outputsUpdate(reading, maxHeightCm);
+    uiUpdate(reading, status, maxHeightCm);
 }

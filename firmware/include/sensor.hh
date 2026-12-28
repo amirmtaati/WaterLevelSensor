@@ -12,7 +12,6 @@ struct Measurement {
 };
 
 void sensorInit(Measurement &reading);
-void requestZero(Measurement &reading);
 
 // Update the live reading when a sample is due.
 // Return true only when a complete, valid average is available.

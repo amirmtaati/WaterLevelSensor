@@ -18,6 +18,7 @@ static SampleBatch batch;
 static uint32_t lastSample = 0;
 static uint32_t lastAttempt = 0;
 static uint32_t feedbackAt = 0;
+static bool startupZeroDone = false;
 
 static bool registersValid() {
     return mpr.readRegister8(MPR121_ECR) == 0x81 &&
@@ -51,12 +52,7 @@ void sensorInit(Measurement &reading) {
     const bool ready = startProbe();
     lastAttempt = lastSample = millis();
     clearReading(reading, ready ? SensorState::WarmingUp : SensorState::Fault);
-}
-
-void requestZero(Measurement &reading) {
-    if (reading.state != SensorState::Ready || reading.zero == ZeroState::Sampling) return;
-    reading.zero = ZeroState::Sampling;
-    batch = SampleBatch{};
+    if (ready && !startupZeroDone) reading.zero = ZeroState::Sampling;
 }
 
 static void addSample(uint16_t value) {
@@ -79,12 +75,15 @@ static void updateLiveReading(Measurement &reading, uint16_t value) {
 static void finishZero(Measurement &reading, float mean) {
     const bool stable = unsigned(batch.highest - batch.lowest) <= ZERO_MAX_SPREAD;
     if (stable && mean >= minDryCounts && mean <= maxDryCounts) {
-        reading.dryCounts = reading.counts = mean;
-        reading.cm = 0;
+        reading.dryCounts = mean;
         reading.zero = ZeroState::Saved;
     } else {
         reading.zero = ZeroState::Rejected;
     }
+    reading.counts = mean;
+    reading.cm = calibratedHeight(mean, reading.dryCounts);
+    reading.state = SensorState::Ready;
+    startupZeroDone = true;
     feedbackAt = millis();
 }
 
@@ -115,7 +114,8 @@ bool sensorUpdate(Measurement &reading, float &averageCm) {
     // Saturation or a failed BusIO read (0xFFFF).
     if (value == 0 || value >= 1023) return sensorFault(reading);
 
-    updateLiveReading(reading, value);
+    // Do not publish a live height until the initial zero decision is made.
+    if (reading.zero != ZeroState::Sampling) updateLiveReading(reading, value);
     addSample(value);
     if (batch.count < SAMPLE_COUNT) return false;
 

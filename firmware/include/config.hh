@@ -26,10 +26,15 @@
 #define BUZZER_ENABLED 1  // Active buzzer with a transistor driver
 
 #define DEBOUNCE_MS 50UL
-#define ZERO_HOLD_MS 2000UL
-#define HIGH_LEVEL_CM 18.0f
-#define LOW_LEVEL_CM 2.5f
-#define LEVEL_HYSTERESIS_CM 0.5f
+#define BUTTON_HOLD_MS 2000UL
+
+// User-selectable reference height, kept in RAM.
+#define DEFAULT_MAX_HEIGHT_CM 20U
+#define MIN_MAX_HEIGHT_CM 5U
+#define MAX_MAX_HEIGHT_CM 40U
+#define HIGH_LEVEL_RATIO 0.90f
+#define LOW_LEVEL_RATIO 0.125f
+#define LEVEL_HYSTERESIS_RATIO 0.025f
 
 // Measurement and recovery
 #define SAMPLE_INTERVAL_MS 20UL
@@ -43,5 +48,8 @@
 
 static_assert(SAMPLE_COUNT > 0 && SAMPLE_INTERVAL_MS > 0, "Invalid sampling settings");
 static_assert(LIVE_SMOOTHING > 0 && LIVE_SMOOTHING <= 1, "Invalid filter coefficient");
-static_assert(LOW_LEVEL_CM >= 0 && LOW_LEVEL_CM < HIGH_LEVEL_CM, "Invalid alarm levels");
-static_assert(LEVEL_HYSTERESIS_CM >= 0 && HIGH_LEVEL_CM - LOW_LEVEL_CM > LEVEL_HYSTERESIS_CM, "Invalid hysteresis");
+static_assert(MIN_MAX_HEIGHT_CM > 0 && MIN_MAX_HEIGHT_CM <= DEFAULT_MAX_HEIGHT_CM &&
+              DEFAULT_MAX_HEIGHT_CM <= MAX_MAX_HEIGHT_CM, "Invalid maximum height range");
+static_assert(LOW_LEVEL_RATIO >= 0 && LOW_LEVEL_RATIO < HIGH_LEVEL_RATIO && HIGH_LEVEL_RATIO <= 1,
+              "Invalid alarm levels");
+static_assert(LEVEL_HYSTERESIS_RATIO >= 0 && HIGH_LEVEL_RATIO - LOW_LEVEL_RATIO > LEVEL_HYSTERESIS_RATIO, "Invalid hysteresis");

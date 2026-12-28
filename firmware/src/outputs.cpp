@@ -18,19 +18,22 @@ void outputsInit() {
     initLow(BUZZER_PIN);
 }
 
-static Status levelStatus(const Measurement &reading, Status previous) {
+static Status levelStatus(const Measurement &reading, Status previous, unsigned maxHeightCm) {
     if (reading.state == SensorState::Fault) return Status::Fault;
+    if (reading.zero == ZeroState::Sampling) return Status::Zeroing;
     if (reading.state == SensorState::WarmingUp) return Status::Starting;
 
     const float cm = reading.cm;
-    if (cm >= HIGH_LEVEL_CM ||
-        (previous == Status::High && cm >= HIGH_LEVEL_CM - LEVEL_HYSTERESIS_CM))
+    const float high = HIGH_LEVEL_RATIO * maxHeightCm;
+    const float low = LOW_LEVEL_RATIO * maxHeightCm;
+    const float hysteresis = LEVEL_HYSTERESIS_RATIO * maxHeightCm;
+    if (cm >= high ||
+        (previous == Status::High && cm >= high - hysteresis))
         return Status::High;
 
-    if (reading.zero == ZeroState::Sampling) return Status::Zeroing;
     if (cm < 0.05f) return Status::Empty;
-    if (cm <= LOW_LEVEL_CM ||
-        (previous == Status::Low && cm < LOW_LEVEL_CM + LEVEL_HYSTERESIS_CM))
+    if (cm <= low ||
+        (previous == Status::Low && cm < low + hysteresis))
         return Status::Low;
     return Status::Normal;
 }
@@ -60,13 +63,13 @@ static void setIndicators(Status status, uint32_t elapsed, bool buzzing) {
     oldBuzz = buzzing;
 }
 
-Status outputsUpdate(const Measurement &reading) {
+Status outputsUpdate(const Measurement &reading, unsigned maxHeightCm) {
     static Status status = Status::Starting;
     static uint32_t entered = 0;
     static bool alertActive = false;
 
     const uint32_t now = millis();
-    const Status next = levelStatus(reading, status);
+    const Status next = levelStatus(reading, status, maxHeightCm);
     if (next != status) {
         status = next;
         entered = now;

@@ -38,7 +38,7 @@ ButtonEvent buttonUpdate() {
     }
 
     if (armed && level == LOW && stableLevel == LOW && !holdSent &&
-        now - pressedAt >= ZERO_HOLD_MS) {
+        now - pressedAt >= BUTTON_HOLD_MS) {
         holdSent = true;
         return ButtonEvent::Hold;
     }

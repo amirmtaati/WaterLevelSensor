@@ -15,3 +15,5 @@ cxx=${CXX:-g++}
 "$build/firmware"
 "$build/firmware" no-screen
 "$build/firmware" bus-fault
+"$build/firmware" wet-boot
+"$build/firmware" unstable-boot

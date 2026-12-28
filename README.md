@@ -23,7 +23,8 @@ pio run -t upload
 pio device monitor -b 115200
 ```
 
-The display shows a reading after approximately one second of sensor settling.
+Start the device with the dry probe in its normal mounting position. The
+initial measurement appears after about two seconds (settling plus zeroing).
 Serial prints one height (cm, two decimal places) per 50 valid samples,
 approximately once per second. During filling, the faster OLED value and serial
 average may differ.
@@ -57,28 +58,65 @@ GPIO34 has no internal pull-up on the original ESP32.
 
 ## Operation
 
-- **Tap and release** to switch between height and ELE0 counts.
-- **Hold for two seconds** with the probe empty and still. When ZEROING
-  appears, release and wait for confirmation. The firmware uses a fresh
-  one-second batch to set a dry reference. The correction stays in RAM
-  until reset. It is never inferred automatically at startup.
-- A rejected calibration leaves the previous zero in place. The accepted
-  dry mean must be between 570 and 640 counts and the 50 readings must span
-  no more than eight counts. Wait for dripping water to drain before zeroing.
+### Automatic startup zero
+
+1. Before powering the ESP32, ensure the probe is empty, dry and still.
+2. Power it on. The screen displays ZEROING while the sensor settles and
+   collects its first 50 samples. Wait until it reports "Startup zero ready".
+3. Fill the container normally. No additional zeroing is required while
+   the device remains powered, including after a sensor communication fault.
+
+A zero is accepted only when the sample mean is between 570 and 640 counts
+and the 50 readings span at most eight counts. If the startup batch is
+rejected, the monitor uses its original reference table and displays
+"Zero skipped: check". Restart with the probe dry if zeroing was skipped.
+Shallow water can produce a reading in the dry range, so always start empty.
+The firmware does not automatically zero again later in the session.
+
+### Display and maximum height
+
+The main view displays the fill percentage prominently, alongside measured
+height in centimeters and the configured maximum. The reference maximum is
+independent of sensor calibration.
+
+| Button action | Function |
+| --- | --- |
+| Tap on the monitor | Toggle between percentage and raw ELE0 counts |
+| Hold for 2 seconds | Open MAX HEIGHT settings |
+| Tap in settings | Increase the proposed maximum by 1 cm |
+| Hold in settings | Confirm the new maximum and return to the monitor |
+
+The maximum defaults to 20 cm and can be set from 5 to 40 cm. Tapping after
+40 cm wraps to 5 cm. The new value takes effect only when confirmed. Sensor
+sampling and alarms continue while editing. Zero correction and maximum
+height are held in RAM and reset at power-off.
+
+```text
+fill percentage = 100 * measured height / selected maximum height
+```
+
+For example, 10 cm with a maximum of 20 cm displays 50%. With a maximum of
+25 cm it displays 40%. The progress bar is capped at full, but the percentage
+can exceed 100% to show overfilling. Changing the maximum does not change
+calibration or the measured centimeters. Above 20 cm, height remains an
+extrapolated estimate until calibrated at greater heights.
+
+### Indicators
 
 | Status | Indicator | Audible feedback |
 | --- | --- | --- |
 | Starting / zeroing | Fast blue blink | Silent |
 | Empty | Steady blue | Silent |
-| Low (up to 2.5 cm) | Slow blue blink | Silent |
+| Low (up to 12.5%) | Slow blue blink | Silent |
 | Normal | Steady green | Silent |
-| High (from 18 cm) | Red blink | Two short beeps on entry |
+| High (from 90%) | Red blink | Two short beeps on entry |
 | Sensor fault / saturation | Fast red blink | Three short beeps on entry |
 
-High clears below 17.5 cm. Low clears at 3 cm. The OLED shows the height,
-percentage of the calibrated range, and a marker at the high-level threshold.
-These thresholds are configurable in `config.hh`. Set `BUZZER_ENABLED` to
-0 to disable the buzzer.
+High clears below 87.5%. Low clears at 15%. At the default 20 cm maximum
+these are the original 18 cm high warning and 2.5 cm low warning, with
+0.5 cm hysteresis. The marker on the bar shows the high threshold. The
+ratios and maximum-height bounds are configurable in `config.hh`.
+Set `BUZZER_ENABLED` to 0 to disable the buzzer.
 
 ## Calibration
 
