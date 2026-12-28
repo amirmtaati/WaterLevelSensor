@@ -4,5 +4,5 @@
 #include "outputs.hh"
 
 void uiInit();
-void uiInput(ButtonEvent event, unsigned &maxHeightCm);
-void uiUpdate(const Measurement &reading, Status status, unsigned maxHeightCm);
+void uiInput(ButtonEvent event, Settings &settings);
+void uiUpdate(const Measurement &reading, const OutputState &output, const Settings &settings);

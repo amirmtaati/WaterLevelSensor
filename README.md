@@ -73,23 +73,33 @@ rejected, the monitor uses its original reference table and displays
 Shallow water can produce a reading in the dry range, so always start empty.
 The firmware does not automatically zero again later in the session.
 
-### Display and maximum height
+### Display and settings
 
-The main view displays the fill percentage prominently, alongside measured
-height in centimeters and the configured maximum. The reference maximum is
-independent of sensor calibration.
+The main view displays the fill percentage, measured height in centimeters
+and configured maximum. The reference maximum is independent of sensor
+calibration. The progress bar includes a marker at the critical height.
 
 | Button action | Function |
 | --- | --- |
-| Tap on the monitor | Toggle between percentage and raw ELE0 counts |
-| Hold for 2 seconds | Open MAX HEIGHT settings |
-| Tap in settings | Increase the proposed maximum by 1 cm |
-| Hold in settings | Confirm the new maximum and return to the monitor |
+| Tap on the monitor (no unacknowledged alarm) | Toggle percentage and raw ELE0 counts |
+| Tap during an unacknowledged alarm | Mute the buzzer for that alarm |
+| Hold for 2 seconds | Open MAX HEIGHT |
+| Tap in MAX HEIGHT | Increase maximum by 1 cm (5–40 cm, wraps) |
+| Hold in MAX HEIGHT | Advance to CRIT HEIGHT |
+| Tap in CRIT HEIGHT | Increase critical height by 1 cm (1 cm to maximum, wraps) |
+| Hold in CRIT HEIGHT | Save both settings and return to the monitor |
 
-The maximum defaults to 20 cm and can be set from 5 to 40 cm. Tapping after
-40 cm wraps to 5 cm. The new value takes effect only when confirmed. Sensor
-sampling and alarms continue while editing. Zero correction and maximum
-height are held in RAM and reset at power-off.
+Maximum and critical height default to 20 cm and 18 cm respectively.
+The critical threshold is an independent absolute height. Increasing the
+maximum does not increase the critical threshold. Reducing the maximum
+below the critical threshold clamps the proposed critical height to the
+new maximum before it is edited. Neither setting takes effect until the
+final hold to save. Sensor measurements and alarms continue while editing.
+
+If a fresh alarm occurs in settings, the first tap mutes it without changing
+the proposed value. Subsequent taps continue editing. The next distinct alarm
+re-arms the buzzer. All settings and the zero correction are stored in RAM
+and reset at power-off.
 
 ```text
 fill percentage = 100 * measured height / selected maximum height
@@ -97,11 +107,11 @@ fill percentage = 100 * measured height / selected maximum height
 
 For example, 10 cm with a maximum of 20 cm displays 50%. With a maximum of
 25 cm it displays 40%. The progress bar is capped at full, but the percentage
-can exceed 100% to show overfilling. Changing the maximum does not change
-calibration or the measured centimeters. Above 20 cm, height remains an
-extrapolated estimate until calibrated at greater heights.
+can exceed 100% to show overfilling. Changing the maximum or critical height
+does not change calibration or the measured centimeters. Above 20 cm,
+height remains an extrapolated estimate until calibrated at greater heights.
 
-### Indicators
+### Indicators and alarm acknowledgement
 
 | Status | Indicator | Audible feedback |
 | --- | --- | --- |
@@ -109,14 +119,20 @@ extrapolated estimate until calibrated at greater heights.
 | Empty | Steady blue | Silent |
 | Low (up to 12.5%) | Slow blue blink | Silent |
 | Normal | Steady green | Silent |
-| High (from 90%) | Red blink | Two short beeps on entry |
-| Sensor fault / saturation | Fast red blink | Three short beeps on entry |
+| Critical (at or above critical height) | Red, 500 ms on / 500 ms off | Two short beeps, repeating every 2.5 s |
+| Sensor fault / saturation | Fast red blink | Three short beeps, repeating every 2.5 s |
 
-High clears below 87.5%. Low clears at 15%. At the default 20 cm maximum
-these are the original 18 cm high warning and 2.5 cm low warning, with
-0.5 cm hysteresis. The marker on the bar shows the high threshold. The
-ratios and maximum-height bounds are configurable in `config.hh`.
-Set `BUZZER_ENABLED` to 0 to disable the buzzer.
+Tap once to acknowledge an audible alarm. The display shows CRIT MUTE or
+FAULT MUTE and the red LED keeps blinking. Muting does not clear the warning.
+Sound stays off for that episode and is automatically enabled for the next
+critical or fault episode. A fault that occurs during a muted critical alarm
+is a new alarm.
+
+Critical status clears below the selected critical height minus 0.5 cm.
+Low clears at 15% of the selected maximum. Hysteresis prevents repeated
+alerts caused by small reading fluctuations. Threshold defaults, repeat
+interval, and maximum-height bounds are configurable in `config.hh`.
+Set `BUZZER_ENABLED` to 0 to disable the buzzer entirely.
 
 ## Calibration
 

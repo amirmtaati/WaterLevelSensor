@@ -82,6 +82,7 @@ static void expectText(const char *expected) {
 
 static void expectHeight(float expected, float tolerance = 0.05f) {
     assert(!Serial.values.empty());
+    if (std::fabs(Serial.values.back() - expected) >= tolerance) std::cerr << "at " << fake::now << " expected " << expected << " actual " << Serial.values.back() << "\n";
     assert(std::fabs(Serial.values.back() - expected) < tolerance);
 }
 
@@ -154,42 +155,94 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 5; ++i) tap();
         expectText("25cm");
 
-        // Settings do not interrupt measurement. The draft is not active yet.
+        // Unsaved settings cannot change the active threshold or percentage.
         counts = 190; run(2400);
         expectHeight(20);
-        assert(beeps == 2);
-        expectText("HIGH !");
+        expectText("CRITICAL");
+        expectText("Tap to mute first");
+        tap();
+        expectText("CRIT MUTE");
+        expectText("25cm"); // The first tap acknowledges, without incrementing.
+        const unsigned silenced = beeps;
+        run(3000);
+        assert(beeps == silenced);
+
+        hold(); expectText("CRIT HEIGHT");
+        expectText("18cm");
+        for (int i = 0; i < 4; ++i) tap();
+        expectText("22cm");
         hold();
         expectText(" 80%");
         expectText("MAX 25cm");
         expectText("NORMAL");
 
-        // Wrap around the selectable range and restore 20 cm.
+        // Restore 20 cm. The critical height is clamped to the new maximum,
+        // then selected independently by wrapping from 20 to 1.
         hold();
         for (int i = 0; i < 16; ++i) tap();
         expectText(" 5cm");
         for (int i = 0; i < 15; ++i) tap();
         expectText("20cm");
         hold();
+        expectText("CRIT HEIGHT");
+        expectText("20cm");
+        for (int i = 0; i < 18; ++i) tap();
+        expectText("18cm");
+        hold();
         expectText("100%");
         expectText("MAX 20cm");
-        assert(beeps == 4);
+        expectText("CRITICAL");
     } else {
         counts = 190; run(2400);
         expectHeight(20);
-        assert(beeps == 2);
     }
 
-    const unsigned initialBeeps = beeps;
+    // Sound repeats and the red LED alternates while a critical alarm is active.
+    const unsigned beforeRepeat = beeps;
+    bool redOn = false, redOff = false;
+    for (unsigned i = 0; i < 3100; ++i) {
+        run(1);
+        redOn |= pins[25] == HIGH;
+        redOff |= pins[25] == LOW;
+    }
+    assert(beeps > beforeRepeat && redOn && redOff);
+    tap();
+    expectText("CRIT MUTE");
+    const unsigned mutedBeeps = beeps;
+    assert(pins[19] == LOW);
+    redOn = redOff = false;
+    for (unsigned i = 0; i < 5200; ++i) {
+        run(1);
+        redOn |= pins[25] == HIGH;
+        redOff |= pins[25] == LOW;
+        assert(pins[19] == LOW);
+    }
+    assert(beeps == mutedBeeps && redOn && redOff);
+
     counts = 209; run(2200);
-    assert(beeps == initialBeeps); // Hysteresis holds the high state.
+    expectText("CRIT MUTE");
+    assert(beeps == mutedBeeps); // Hysteresis holds the acknowledged alarm.
     counts = 220; run(2200);
     expectText("NORMAL");
-    counts = 190; run(2200);
-    assert(beeps == initialBeeps + 2);
+    counts = 190; run(2400);
+    assert(beeps > mutedBeeps); // A new critical episode re-arms the buzzer.
+    expectText("CRITICAL");
     counts = 180; run(2200);
-    expectText("ESTIMATE");
+    expectText("EST.");
     expectText("106%");
+    tap(); expectText("ESTIMATE");
+
+    // A different alarm must sound even when the previous one was muted.
+    const unsigned mutedCritical = beeps;
+    sensorPresent = false; run(900);
+    expectText("FAULT");
+    assert(beeps > mutedCritical);
+    tap(); expectText("FAULT MUTE");
+    const unsigned mutedDuringFault = beeps;
+    sensorPresent = true; run(4300);
+    expectText("CRITICAL");
+    assert(beeps > mutedDuringFault);
+    tap(); expectText("CRIT MUTE");
 
     counts = 588; run(2300);
     expectHeight(0);
@@ -202,24 +255,31 @@ int main(int argc, char **argv) {
     expectText("FAULT");
     const auto stopped = Serial.values.size();
     run(500);
-    assert(Serial.values.size() == stopped && beeps == beforeFault + 3);
+    assert(Serial.values.size() == stopped && beeps > beforeFault);
+    tap(); expectText("FAULT MUTE");
+    const unsigned mutedFault = beeps;
+    assert(pins[19] == LOW);
     run(3400);
     expectHeight(calibratedHeight(580, 588));
-    assert(registers[MPR121_ECR] == 0x81);
+    assert(registers[MPR121_ECR] == 0x81 && beeps == mutedFault);
 
     counts = 588;
     sensorPresent = false; run(1200);
     expectText("FAULT");
     const auto disconnected = Serial.values.size();
     run(2200);
-    assert(Serial.values.size() == disconnected && beeps == beforeFault + 6);
+    assert(Serial.values.size() == disconnected && beeps > mutedFault);
+    tap(); expectText("FAULT MUTE");
+    const unsigned secondFault = beeps;
     sensorPresent = true; run(4300);
     expectHeight(0);
     assert(attempts >= 3);
 
     counts = 1023; run(700);
     expectText("FAULT");
-    assert(beeps == beforeFault + 9 && pins[19] == LOW);
+    assert(beeps > secondFault);
+    tap(); expectText("FAULT MUTE");
+    assert(pins[19] == LOW);
     assert(fullFrames == (screenPresent ? 1U : 0U));
 
     std::cout << "Firmware regression tests passed (OLED "

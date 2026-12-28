@@ -13,10 +13,14 @@ static Adafruit_SSD1306 display(OLED_WIDTH, OLED_HEIGHT, OLED_MOSI, OLED_CLK,
                                 OLED_DC, OLED_RST, OLED_CS);
 
 static bool oledReady = false;
-static bool showCounts = false;
-static bool editingMax = false;
+enum class View { Level, Counts, MaxHeight, CriticalHeight };
+static View view = View::Level;
+static Settings draft;
 static bool redraw = false;
-static unsigned draftMaxCm = DEFAULT_MAX_HEIGHT_CM;
+
+static bool editing() {
+    return view == View::MaxHeight || view == View::CriticalHeight;
+}
 
 static void sendPage(uint8_t page, uint8_t left, uint8_t right, const uint8_t *data) {
     const uint8_t window[] = {SSD1306_COLUMNADDR, left, right,
@@ -61,71 +65,88 @@ static void drawRightText(int y, const char *text) {
     display.print(text);
 }
 
-static const char *label(Status status) {
-    switch (status) {
+static const char *label(const OutputState &output) {
+    switch (output.status) {
         case Status::Starting: return "STARTING";
         case Status::Zeroing:  return "ZEROING";
         case Status::Empty:    return "EMPTY";
         case Status::Low:      return "LOW";
         case Status::Normal:   return "NORMAL";
-        case Status::High:     return "HIGH !";
-        case Status::Fault:    return "FAULT";
+        case Status::Critical: return output.muted ? "CRIT MUTE" : "CRITICAL";
+        case Status::Fault:    return output.muted ? "FAULT MUTE" : "FAULT";
     }
     return "";
 }
 
-static void drawHeader(const char *title, Status status) {
+static void drawHeader(const char *title, const OutputState &output) {
     display.setTextSize(1);
     display.setCursor(0, 0);
     display.print(title);
-    drawRightText(0, label(status));
+    drawRightText(0, label(output));
 }
 
-static void drawLevel(const Measurement &reading, unsigned maxHeightCm) {
+static bool canMute(const OutputState &output) {
+    return BUZZER_ENABLED && isAlarm(output.status) && !output.muted;
+}
+
+static void drawLevel(const Measurement &reading, const Settings &settings) {
     char value[12];
     display.setTextSize(3);
     display.setCursor(1, 16);
 
-    if (showCounts) {
+    if (view == View::Counts) {
         snprintf(value, sizeof(value), "%7.2f", reading.counts);
         display.print(value);
         return;
     }
 
-    // Display the actual ratio, including readings above 100%.
-    const unsigned percent = lroundf(100 * reading.cm / maxHeightCm);
+    const unsigned percent = lroundf(100 * reading.cm / settings.maxHeightCm);
     snprintf(value, sizeof(value), "%3u%%", percent);
     display.print(value);
 
-    // Keep the measured height and the selected maximum visible.
     snprintf(value, sizeof(value), "%4.1fcm", reading.cm);
     drawRightText(17, value);
-    snprintf(value, sizeof(value), "MAX %ucm", maxHeightCm);
+    snprintf(value, sizeof(value), "MAX %ucm", settings.maxHeightCm);
     drawRightText(29, value);
 }
 
-static void drawBar(float cm, unsigned maxHeightCm) {
+static void drawBar(float cm, const Settings &settings) {
     constexpr int width = OLED_WIDTH - 4;
-    const int fill = lroundf(width * fminf(cm / maxHeightCm, 1.0f));
+    const int fill = lroundf(width * fminf(cm / settings.maxHeightCm, 1.0f));
     display.drawRect(0, 42, OLED_WIDTH, 8, SSD1306_WHITE);
     if (fill > 0) display.fillRect(2, 44, fill, 4, SSD1306_WHITE);
 
-    const int mark = 2 + lroundf(width * HIGH_LEVEL_RATIO);
+    const int mark = 2 + lroundf(width * float(settings.criticalHeightCm) / settings.maxHeightCm);
     display.fillRect(mark - 1, 40, 3, 2, SSD1306_WHITE);
 }
 
-static const char *footer(const Measurement &reading, Status status) {
-    if (reading.zero == ZeroState::Saved) return "Startup zero ready";
-    if (reading.zero == ZeroState::Rejected) return "Zero skipped: check";
-    if (reading.cm > fullCm) return "ABOVE RANGE: ESTIMATE";
-    if (status == Status::High) return "HIGH WATER - CHECK";
-    return showCounts ? "Tap:level Hold:max" : "Tap:raw Hold:max";
+static void drawFooter(const Measurement &reading, const OutputState &output, const Settings &settings) {
+    display.setTextSize(1);
+    display.setCursor(0, 56);
+    if (canMute(output)) {
+        display.print(reading.cm > fullCm ? "EST. / Tap to mute" : "Tap to mute buzzer");
+    } else if (reading.cm > fullCm) {
+        display.print("ABOVE RANGE: ESTIMATE");
+    } else if (output.muted) {
+        display.print("Muted - still alarm");
+    } else if (reading.zero == ZeroState::Saved) {
+        display.print("Startup zero ready");
+    } else if (reading.zero == ZeroState::Rejected) {
+        display.print("Zero skipped: check");
+    } else if (view == View::Counts) {
+        display.print("Tap:level Hold:menu");
+    } else {
+        char value[24];
+        snprintf(value, sizeof(value), "CRIT %ucm Hold:menu", settings.criticalHeightCm);
+        display.print(value);
+    }
 }
 
-static void drawSettings(Status status) {
-    drawHeader("MAX HEIGHT", status);
+static void drawSettings(const OutputState &output) {
+    const bool critical = view == View::CriticalHeight;
+    drawHeader(critical ? "CRIT HEIGHT" : "MAX HEIGHT", output);
     char value[12];
-    snprintf(value, sizeof(value), "%2u", draftMaxCm);
+    snprintf(value, sizeof(value), "%2u", critical ? draft.criticalHeightCm : draft.maxHeightCm);
     display.setTextSize(3);
     display.setCursor(18, 16);
     display.print(value);
@@ -134,31 +155,33 @@ static void drawSettings(Status status) {
     display.print("cm");
     display.setTextSize(1);
     display.setCursor(0, 42);
-    snprintf(value, sizeof(value), "%u-%ucm", MIN_MAX_HEIGHT_CM, MAX_MAX_HEIGHT_CM);
+    snprintf(value, sizeof(value), "%u-%ucm", critical ? MIN_CRITICAL_HEIGHT_CM : MIN_MAX_HEIGHT_CM,
+             critical ? draft.maxHeightCm : MAX_MAX_HEIGHT_CM);
     display.print(value);
     display.setCursor(0, 56);
-    display.print("Tap +1cm / Hold save");
+    if (canMute(output)) display.print("Tap to mute first");
+    else display.print(critical ? "Tap +1cm / Hold save" : "Tap +1cm / Hold next");
 }
 
-static void drawScreen(const Measurement &reading, Status status, unsigned maxHeightCm) {
+static void drawScreen(const Measurement &reading, const OutputState &output, const Settings &settings) {
     display.clearDisplay();
 
-    if (editingMax) {
-        drawSettings(status);
+    if (editing()) {
+        drawSettings(output);
     } else {
-        drawHeader(showCounts ? "ELE0" : "LEVEL", status);
+        drawHeader(view == View::Counts ? "ELE0" : "LEVEL", output);
         if (reading.state == SensorState::Ready) {
-            drawLevel(reading, maxHeightCm);
-            drawBar(reading.cm, maxHeightCm);
-            display.setTextSize(1);
-            display.setCursor(0, 56);
-            display.print(footer(reading, status));
+            drawLevel(reading, settings);
+            drawBar(reading.cm, settings);
+            drawFooter(reading, output, settings);
         } else {
             display.setCursor(0, 22);
-            if (status == Status::Fault) {
+            if (output.status == Status::Fault) {
                 display.println("Check MPR121 / probe");
                 display.println("Retrying...");
-            } else if (status == Status::Zeroing) {
+                display.setCursor(0, 56);
+                display.print(canMute(output) ? "Tap to mute buzzer" : output.muted ? "Alarm muted" : "Check wiring");
+            } else if (output.status == Status::Zeroing) {
                 display.println("Keep probe dry");
                 display.println("Measuring zero...");
             } else {
@@ -175,41 +198,52 @@ void uiInit() {
     if (!oledReady) return;
     display.setTextColor(SSD1306_WHITE);
     display.setTextWrap(false);
-    drawScreen(Measurement{}, Status::Starting, DEFAULT_MAX_HEIGHT_CM);
+    drawScreen(Measurement{}, {Status::Starting, false, false}, Settings{});
 }
 
-void uiInput(ButtonEvent event, unsigned &maxHeightCm) {
+static unsigned nextHeight(unsigned value, unsigned minimum, unsigned maximum) {
+    return value >= maximum ? minimum : value + 1;
+}
+
+void uiInput(ButtonEvent event, Settings &settings) {
     if (!oledReady || event == ButtonEvent::None) return;
 
     if (event == ButtonEvent::Hold) {
-        if (editingMax) {
-            maxHeightCm = draftMaxCm;
-            showCounts = false;
+        if (view == View::MaxHeight) {
+            if (draft.criticalHeightCm > draft.maxHeightCm) draft.criticalHeightCm = draft.maxHeightCm;
+            view = View::CriticalHeight;
+        } else if (view == View::CriticalHeight) {
+            settings = draft;
+            view = View::Level;
         } else {
-            draftMaxCm = maxHeightCm;
+            draft = settings;
+            view = View::MaxHeight;
         }
-        editingMax = !editingMax;
-    } else if (editingMax) {
-        draftMaxCm = draftMaxCm == MAX_MAX_HEIGHT_CM ? MIN_MAX_HEIGHT_CM : draftMaxCm + 1;
+    } else if (view == View::MaxHeight) {
+        draft.maxHeightCm = nextHeight(draft.maxHeightCm, MIN_MAX_HEIGHT_CM, MAX_MAX_HEIGHT_CM);
+    } else if (view == View::CriticalHeight) {
+        draft.criticalHeightCm = nextHeight(draft.criticalHeightCm, MIN_CRITICAL_HEIGHT_CM, draft.maxHeightCm);
     } else {
-        showCounts = !showCounts;
+        view = view == View::Counts ? View::Level : View::Counts;
     }
 
     redraw = true;
 }
 
-void uiUpdate(const Measurement &reading, Status status, unsigned maxHeightCm) {
+void uiUpdate(const Measurement &reading, const OutputState &output, const Settings &settings) {
     static uint32_t lastFrame = 0;
     static Status lastStatus = Status::Starting;
+    static bool lastMuted = false;
     if (!oledReady) return;
 
     const uint32_t now = millis();
-    const bool due = !editingMax && reading.state == SensorState::Ready &&
+    const bool due = !editing() && reading.state == SensorState::Ready &&
                      now - lastFrame >= OLED_FRAME_MS;
-    if (!redraw && !due && status == lastStatus) return;
+    if (!redraw && !due && output.status == lastStatus && output.muted == lastMuted) return;
 
-    drawScreen(reading, status, maxHeightCm);
+    drawScreen(reading, output, settings);
     redraw = false;
     lastFrame = now;
-    lastStatus = status;
+    lastStatus = output.status;
+    lastMuted = output.muted;
 }
