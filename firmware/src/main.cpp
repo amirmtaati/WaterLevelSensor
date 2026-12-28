@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <cstring>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 
@@ -15,10 +16,45 @@ Measurement reading;
 bool oledReady = false;
 bool showCounts = false;
 
+// SSD1306 memory is arranged in eight-pixel-high rows called pages.
+void refreshOled() {
+    static uint8_t sent[OLED_WIDTH * OLED_HEIGHT / 8];
+    static bool firstFrame = true;
+    const uint8_t *frame = display.getBuffer();
+
+    if (firstFrame) {
+        display.display();
+        memcpy(sent, frame, sizeof(sent));
+        firstFrame = false;
+        return;
+    }
+
+    // Keep the library's horizontal addressing mode and software SPI pins.
+    for (uint8_t page = 0; page < OLED_HEIGHT / 8; ++page) {
+        const int offset = page * OLED_WIDTH;
+        uint8_t left = 0, right = OLED_WIDTH - 1;
+        while (left < OLED_WIDTH && frame[offset + left] == sent[offset + left]) ++left;
+        if (left == OLED_WIDTH) continue;
+        while (frame[offset + right] == sent[offset + right]) --right;
+
+        const uint8_t window[] = {SSD1306_COLUMNADDR, left, right,
+                                  SSD1306_PAGEADDR, page, page};
+        digitalWrite(OLED_DC, LOW);
+        digitalWrite(OLED_CS, LOW);
+        for (uint8_t cmd : window) shiftOut(OLED_MOSI, OLED_CLK, MSBFIRST, cmd);
+        digitalWrite(OLED_DC, HIGH);
+        for (int x = left; x <= right; ++x) {
+            shiftOut(OLED_MOSI, OLED_CLK, MSBFIRST, frame[offset + x]);
+            sent[offset + x] = frame[offset + x];
+        }
+        digitalWrite(OLED_CS, HIGH);
+    }
+}
+
 void drawScreen() {
     if (!oledReady) return;
 
-    display.clearDisplay();
+    display.clearDisplay(); // Only clears the off-screen buffer
     display.setTextSize(1);
     display.setCursor(0, 0);
     display.print(showCounts ? "MPR121 / ELE0" : "WATER LEVEL");
@@ -31,17 +67,17 @@ void drawScreen() {
         display.print("Measuring...");
     } else {
         display.setTextSize(3);
+        char value[8];
         if (showCounts) {
-            display.setCursor(1, 14);
-            display.print(reading.counts, 2);
+            snprintf(value, sizeof(value), "%7.2f", reading.counts);
+            display.setCursor(1, 16);
+            display.print(value);
         } else {
-            // Reserve four characters so the decimal point stays in place.
-            char value[8];
             snprintf(value, sizeof(value), "%4.1f", reading.cm);
-            display.setCursor(10, 14);
+            display.setCursor(10, 16);
             display.print(value);
             display.setTextSize(2);
-            display.setCursor(90, 21);
+            display.setCursor(90, 23);
             display.print("cm");
         }
 
@@ -59,7 +95,7 @@ void drawScreen() {
         else
             display.print(showCounts ? "Tap for height" : "Tap for ELE0 counts");
     }
-    display.display();
+    refreshOled();
 }
 
 void setup() {

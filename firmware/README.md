@@ -10,8 +10,9 @@ pio device monitor -b 115200
 
 After one second of settling, the ESP32 samples ELE0 every 20 ms.
 
-- The OLED shows the first sample immediately after settling. It redraws
-  every 40 ms (up to 25 fps) using a smoothed value. Each sample moves the
+- The OLED shows the first sample immediately after settling. It checks for
+  changes every 40 ms (up to 25 fps). After the initial full frame, only
+  changed regions are sent over software SPI. Each sample moves the
   displayed count 20% of the way toward the latest reading. The bar spans
   the calibrated range and stays full above it.
 - Tap to switch between height and smoothed ELE0 counts. Holding the button
