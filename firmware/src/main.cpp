@@ -1,5 +1,4 @@
 #include <Arduino.h>
-#include <SPI.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 
@@ -8,8 +7,9 @@
 #include "sensor.hh"
 #include "utils.hh"
 
-Adafruit_SSD1306 display(OLED_WIDTH, OLED_HEIGHT, &SPI, OLED_DC, OLED_RST,
-                         OLED_CS, 8000000UL);
+// Use the same software SPI wiring as the working OLED smoke test.
+Adafruit_SSD1306 display(OLED_WIDTH, OLED_HEIGHT, OLED_MOSI, OLED_CLK,
+                         OLED_DC, OLED_RST, OLED_CS);
 
 Measurement reading;
 bool oledReady = false;
@@ -75,9 +75,7 @@ void setup() {
     digitalWrite(BUZZER_PIN, LOW);
 
     sensorInit();
-    SPI.begin(OLED_CLK, -1, OLED_MOSI, -1);
-    // Keep our SPI pins when the display library initializes the controller.
-    oledReady = display.begin(SSD1306_SWITCHCAPVCC, 0, true, false);
+    oledReady = display.begin(SSD1306_SWITCHCAPVCC);
     if (oledReady) {
         display.setTextColor(SSD1306_WHITE);
         display.setTextWrap(false);

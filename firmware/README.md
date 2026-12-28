@@ -23,7 +23,7 @@ After one second of settling, the ESP32 samples ELE0 every 20 ms.
 | Device | ESP32 GPIO |
 | --- | --- |
 | MPR121 at 0x5A, probe on ELE0 | SDA 22, SCL 23 |
-| SSD1306 128x64, hardware SPI at 8 MHz | D0 13, D1 21, RES 14, DC 18, CS 32 |
+| SSD1306 128x64, software SPI | D0 13, D1 21, RES 14, DC 18, CS 32 |
 | Button | 34, external pull-up to 3.3 V, pressed to GND |
 | LEDs | Red 25, green 27, blue 26 |
 | Buzzer | 19 |
